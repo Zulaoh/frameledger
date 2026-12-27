@@ -9,6 +9,8 @@ const EDGE_EXTEND = 0.02;
 const PAIR_BASE = 0.08;
 const PAIR_SPREAD = 0.2;
 const MAX_CELLS = 50_000_000;
+const EXACT_CELLS = 2_000_000; // Above this, rows that occur once in both images split the page into smaller problems.
+const MIN_STREAK = 8; // Fewer unique rows than this in one streak can be a coincidence.
 
 /** Summarise rows in columns [x0, x1) as a hash plus a coarse colour profile. */
 function profileRows({ width, height, data }, x0, x1) {
@@ -46,12 +48,73 @@ export function alignRows(a, b, x0, x1) {
   let tail = 0;
   while (tail < shortest - head && A.hashes[a.height - 1 - tail] === B.hashes[b.height - 1 - tail]) tail++;
   // At equal heights a shift always reaches the bottom edge, and matching blank rows down there would hide that.
-  if (a.height === b.height && (a.height - head) ** 2 <= MAX_CELLS) tail = 0;
+  const runs = (a.height === b.height && tail ? alignMiddle(A, B, head, 0) : null) ?? alignMiddle(A, B, head, tail);
+  if (!runs) return null;
+  const settled = pairReplacements(runs);
+  settleGaps(settled, A.hashes, B.hashes);
+  return settled;
+}
 
-  const n = a.height - head - tail;
-  const m = b.height - head - tail;
+/** Everything between the shared head and tail, cut at anchors when it is large. */
+function alignMiddle(A, B, head, tail) {
+  const [endA, endB] = [A.hashes.length - tail, B.hashes.length - tail];
+  const runs = [];
+  const push = run => {
+    const last = runs.at(-1);
+    if (last?.type === run.type && last.a + (run.type === 'add' ? 0 : last.n) === run.a && last.b + (run.type === 'cut' ? 0 : last.n) === run.b) last.n += run.n;
+    else if (run.n) runs.push({ ...run });
+  };
+  push({ type: 'keep', a: 0, b: 0, n: head });
+  let [i, j] = [head, head];
+  const anchors = (endA - head) * (endB - head) > EXACT_CELLS ? findAnchors(A.hashes, B.hashes, head, endA, endB) : [];
+  for (const anchor of [...anchors, { a: endA, b: endB, n: tail }]) {
+    const segment = alignSegment(A, B, i, anchor.a - i, j, anchor.b - j, !tail && anchor.a === endA && anchor.b === endB);
+    if (!segment) return null;
+    segment.forEach(push);
+    push({ type: 'keep', ...anchor });
+    [i, j] = [anchor.a + anchor.n, anchor.b + anchor.n];
+  }
+  return runs;
+}
+
+/** Streaks of rows that occur exactly once in each image and keep their order, longest chain first (patience diff). */
+function findAnchors(hashesA, hashesB, head, endA, endB) {
+  const index = (hashes, end) => {
+    const rows = new Map();
+    for (let y = head; y < end; y++) rows.set(hashes[y], rows.has(hashes[y]) ? -1 : y);
+    return rows;
+  };
+  const [inA, inB] = [index(hashesA, endA), index(hashesB, endB)];
+  const pairs = [];
+  for (const [hash, a] of inA) if (a >= 0 && inB.get(hash) >= 0) pairs.push({ a, b: inB.get(hash), before: null });
+  // Map order is row order in A, so the longest increasing run of B positions is the common order.
+  const piles = [];
+  for (const pair of pairs) {
+    let [low, high] = [0, piles.length];
+    while (low < high) { const mid = (low + high) >> 1; if (piles[mid].b < pair.b) low = mid + 1; else high = mid; }
+    pair.before = low ? piles[low - 1] : null;
+    piles[low] = pair;
+  }
+  const chain = [];
+  for (let pair = piles.at(-1); pair; pair = pair.before) chain.push(pair);
+  // Blank and repeated rows between two unique ones join the streak when they match too.
+  const joins = (last, a, b) => {
+    if (a - last.a !== b - last.b) return false;
+    for (let r = last.n; last.a + r < a; r++) if (hashesA[last.a + r] !== hashesB[last.b + r]) return false;
+    return true;
+  };
+  const streaks = [];
+  for (const { a, b } of chain.reverse()) {
+    const last = streaks.at(-1);
+    if (last && joins(last, a, b)) { last.n = a - last.a + 1; last.unique++; }
+    else streaks.push({ a, b, n: 1, unique: 1 });
+  }
+  return streaks.filter(streak => streak.unique >= MIN_STREAK).map(({ a, b, n }) => ({ a, b, n }));
+}
+
+/** The exact alignment of n rows from startA with m rows from startB. Null when it would need too much memory. */
+function alignSegment(A, B, startA, n, startB, m, atEdge) {
   if (n * m > MAX_CELLS) return null;
-
   const pairCost = (i, j) => {
     if (A.hashes[i] === B.hashes[j]) return 0;
     let differing = 0;
@@ -64,7 +127,7 @@ export function alignRows(a, b, x0, x1) {
   // trace bits: 0-1 = best move (0 keep, 1 add, 2 cut), 4 = add extends an add, 8 = cut extends a cut.
   const stride = m + 1;
   const trace = new Uint8Array((n + 1) * stride);
-  const [edgeOpen, edgeExtend] = tail ? [GAP_OPEN, GAP_EXTEND] : [EDGE_OPEN, EDGE_EXTEND];
+  const [edgeOpen, edgeExtend] = atEdge ? [EDGE_OPEN, EDGE_EXTEND] : [GAP_OPEN, GAP_EXTEND];
   let previous = new Float32Array(stride);
   let current = new Float32Array(stride);
   const cut = new Float32Array(stride).fill(Infinity);
@@ -89,7 +152,7 @@ export function alignRows(a, b, x0, x1) {
         else add = opened;
         add += addExtend;
         if (add <= best) { best = add; move = 1; }
-        const keep = previous[j - 1] + pairCost(head + i - 1, head + j - 1);
+        const keep = previous[j - 1] + pairCost(startA + i - 1, startB + j - 1);
         if (keep <= best) { best = keep; move = 0; }
       }
       current[j] = best;
@@ -104,21 +167,17 @@ export function alignRows(a, b, x0, x1) {
     if (last?.type === type) { last.a = rowA; last.b = rowB; last.n += count; }
     else if (count) runs.push({ type, a: rowA, b: rowB, n: count });
   };
-  push('keep', a.height - tail, b.height - tail, tail);
   let i = n;
   let j = m;
   let forced = -1;
   while (i > 0 || j > 0) {
     const bits = trace[i * stride + j];
     const move = forced >= 0 ? forced : bits & 3;
-    if (move === 0) { i--; j--; forced = -1; push('keep', head + i, head + j, 1); }
-    else if (move === 1) { forced = bits & 4 ? 1 : -1; j--; push('add', head + i, head + j, 1); }
-    else { forced = bits & 8 ? 2 : -1; i--; push('cut', head + i, head + j, 1); }
+    if (move === 0) { i--; j--; forced = -1; push('keep', startA + i, startB + j, 1); }
+    else if (move === 1) { forced = bits & 4 ? 1 : -1; j--; push('add', startA + i, startB + j, 1); }
+    else { forced = bits & 8 ? 2 : -1; i--; push('cut', startA + i, startB + j, 1); }
   }
-  push('keep', 0, 0, head);
-  const settled = pairReplacements(runs.reverse());
-  settleGaps(settled, A.hashes, B.hashes);
-  return settled;
+  return runs.reverse();
 }
 
 /** Rows removed and added at the same spot are an edit, so pair them up and keep only the leftover as a gap. */
