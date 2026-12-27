@@ -4,6 +4,8 @@
 
 Compare a baseline and revision with a split slider, side-by-side view or pixel heatmap. Inspect the percentage of changed pixels and export the current view as PNG. Images are processed in the browser.
 
+[Live demo](https://zulaoh.github.io/frameledger/) · [Roadmap](ROADMAP.md)
+
 ## Run
 
 Requires Node.js 20 or newer. No dependencies to install.
