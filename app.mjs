@@ -1,174 +1,337 @@
-import { comparePixels } from './compare.mjs';
-import { buildReport } from './report.mjs';
+import { describeEntry, summarize, toMarkdown } from './compare.mjs';
 import { historyAction } from './history.mjs';
-const $ = id=>document.getElementById(id);
-const canvas=$('canvas'), ctx=canvas.getContext('2d');
-let pair=[], mode='split', result=null;
-function surface(w,h) {
-  const c=document.createElement('canvas'); c.width=w; c.height=h; return c;
-}
-// Original illustrative dashboard used only for the labeled demo pair.
-function demoImage(revised) {
-  const c=surface(900,480), g=c.getContext('2d');
-  const box=(x,y,w,h,color,r=10)=>{g.fillStyle=color;g.beginPath();g.roundRect(x,y,w,h,r);g.fill();};
-  const label=(s,x,y,size,color)=>{g.fillStyle=color;g.font='600 '+size+'px system-ui';g.fillText(s,x,y);};
-  box(0,0,900,480,'#eef2f7',0); box(0,0,175,480,'#18263b',0);
-  box(17,19,32,32,'#71d6b7');label('Orbit',58,42,23,'#fff');
-  ['Overview','Projects','Activity','Reports'].forEach((s,i)=>{
-    if(!i)box(12,83,151,36,'#30435a');
-    label(s,29,107+i*43,14,i?'#aebed3':'#a1f0d2');
+import { buildReport } from './report.mjs';
+import { samples } from './samples.mjs';
+import { markedCanvas, views } from './stage.mjs';
+
+const $ = id => document.getElementById(id);
+const MAX_PIXELS = 20_000_000;
+const MAX_BYTES = 40 * 1024 * 1024;
+const SIGNS = { added: '+', removed: '−', moved: '↕', changed: '≠', resized: '↔' };
+
+let frames = [];
+let index = 0;
+let pair = null; // { before, after, result } for the frame on screen
+let view = 'aligned';
+let stageView = null;
+let onDisk = false; // true when the CLI serves this page and can write baselines
+let ticket = 0;
+
+/* Loading and comparing */
+
+const worker = new Worker(new URL('./worker.mjs', import.meta.url), { type: 'module' });
+const waiting = new Map();
+worker.onmessage = ({ data: { id, result, error } }) => {
+  const { resolve, reject } = waiting.get(id);
+  waiting.delete(id);
+  if (error) reject(new Error(error)); else resolve(result);
+};
+worker.onerror = () => { for (const { reject } of waiting.values()) reject(new Error('The comparison stopped unexpectedly.')); waiting.clear(); };
+
+function compare(before, after, id) {
+  const read = canvas => {
+    const { width, height, data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+    return { width, height, data };
+  };
+  const [a, b] = [read(before), read(after)];
+  return new Promise((resolve, reject) => {
+    waiting.set(id, { resolve, reject });
+    worker.postMessage({ id, a, b, tolerance: Number($('tolerance').value) }, [a.data.buffer, b.data.buffer]);
   });
-  label('Workspace overview',200,47,25,'#18263b');
-  label('Performance summary / December',200,72,13,'#52647b');
-  const values=revised?['$48,240','1,284','72%']:['$42,680','1,284','68%'];
-  ['Revenue','Active projects','Completion'].forEach((s,i)=>{
-    const x=200+i*229;box(x,94,214,90,'#fff');label(s,x+14,119,13,'#52647b');
-    label(values[i],x+14,155,25,revised&&i===0?'#167d62':'#18263b');
+}
+
+async function toCanvas(blob, name = 'This file') {
+  if (blob.size > MAX_BYTES) throw new Error(`${name} is larger than 40 MB.`);
+  let bitmap;
+  try { bitmap = await createImageBitmap(blob); } catch { throw new Error(`${name} is not a readable image. Use PNG, JPEG or WebP.`); }
+  const { width, height } = bitmap;
+  if (width * height > MAX_PIXELS) { bitmap.close(); throw new Error(`${name} has more than 20 million pixels.`); }
+  const canvas = Object.assign(document.createElement('canvas'), { width, height });
+  canvas.getContext('2d', { willReadFrequently: true }).drawImage(bitmap, 0, 0);
+  bitmap.close();
+  return canvas;
+}
+
+async function show(next, { keepView = false } = {}) {
+  index = next;
+  const frame = frames[index];
+  const mine = ++ticket;
+  const scroll = keepView ? $('stage').scrollTop : 0;
+  $('desk').setAttribute('aria-busy', 'true');
+  $('status').textContent = 'Aligning rows…';
+  renderFrames();
+  renderVerdict();
+  try {
+    const [before, after] = keepView && pair ? [pair.before, pair.after] : await frame.load();
+    const result = await compare(before, after, mine);
+    if (mine !== ticket) return;
+    pair = { before, after, result };
+    frame.result = result;
+    renderEntries();
+    renderStage();
+    $('stage').scrollTop = scroll;
+    $('status').textContent = result.tooTall ? 'These images are too tall to align, so rows are compared by position.' : '';
+  } catch (error) {
+    if (mine !== ticket) return;
+    pair = null;
+    $('entries').replaceChildren();
+    $('summary').textContent = '';
+    $('stage').replaceChildren(Object.assign(document.createElement('p'), { className: 'empty', textContent: `${error.message} Choose another pair with Open images.` }));
+    $('status').textContent = '';
+  }
+  $('desk').removeAttribute('aria-busy');
+  renderVerdict();
+}
+
+function openFrames(list, source) {
+  frames = list;
+  $('source').textContent = source;
+  return show(0);
+}
+
+/* Rendering */
+
+function renderFrames() {
+  $('frameCount').textContent = `${frames.filter(f => f.verdict).length} of ${frames.length} decided`;
+  $('frames').replaceChildren(...frames.map((frame, i) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    const name = Object.assign(document.createElement('span'), { className: 'name', textContent: frame.name, title: frame.name });
+    button.append(name, Object.assign(document.createElement('span'), { className: `mark ${frame.verdict ?? ''}`, textContent: frame.verdict ?? '' }));
+    if (i === index) button.setAttribute('aria-current', 'true');
+    button.onclick = () => show(i);
+    const item = document.createElement('li');
+    item.append(button);
+    return item;
+  }));
+  const row = $('frames').children[index];
+  $('frames').scrollTop = row.offsetTop - $('frames').offsetTop - $('frames').clientHeight / 2;
+}
+
+function renderEntries() {
+  const { result } = pair;
+  $('summary').replaceChildren();
+  if (result.identical) { $('summary').textContent = 'No differences at this tolerance.'; $('entries').replaceChildren(); return; }
+  const strong = Object.assign(document.createElement('strong'), { textContent: result.changedRows.toLocaleString('en') });
+  $('summary').append(strong, ` of ${result.after.height.toLocaleString('en')} rows changed. By position, ${result.flatRows.toLocaleString('en')} would be flagged.`);
+  $('entries').replaceChildren(...result.entries.map((e, i) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = e.kind;
+    const cell = (className, text) => Object.assign(document.createElement('span'), { className, textContent: text });
+    const sign = cell('sign', SIGNS[e.kind] ?? '');
+    sign.setAttribute('aria-hidden', 'true');
+    if (e.kind === 'recolored') sign.append(...[e.from, e.to].map(color => { const swatch = document.createElement('i'); swatch.style.background = color; return swatch; }));
+    button.append(cell('no', i + 1), sign, cell('what', describeEntry(e)), cell('where', `y ${e.at}`));
+    button.onclick = () => pick(i);
+    const item = document.createElement('li');
+    item.append(button);
+    return item;
+  }));
+}
+
+function pick(i) {
+  [...$('entries').querySelectorAll('button')].forEach((button, n) => { if (n === i) button.setAttribute('aria-current', 'true'); else button.removeAttribute('aria-current'); });
+  stageView.reveal(i);
+}
+
+function renderStage() {
+  for (const button of document.querySelectorAll('[data-view]')) button.setAttribute('aria-pressed', String(button.dataset.view === view));
+  $('followControl').hidden = view !== 'marks';
+  if (!pair) return;
+  for (const canvas of [pair.before, pair.after]) canvas.removeAttribute('style');
+  stageView = views[view]($('stage'), { ...pair, onPick: pick, follow: $('follow').checked });
+}
+
+function renderVerdict() {
+  const frame = frames[index];
+  const { verdict } = frame;
+  $('accept').textContent = onDisk ? 'Accept and update baseline' : 'Accept';
+  $('accept').disabled = !pair || frame.busy || (onDisk && !frame.writable);
+  $('reject').disabled = !pair || frame.busy;
+  $('accept').hidden = $('reject').hidden = Boolean(verdict);
+  $('undo').hidden = !verdict;
+  $('stamp').hidden = !verdict;
+  $('stamp').className = `stamp ${verdict ?? ''}`;
+  $('stamp').textContent = { accepted: 'Accepted', rejected: 'Rejected' }[verdict] ?? '';
+  $('decision').textContent = verdict
+    ? (onDisk && verdict === 'accepted' ? 'Baseline file updated.' : verdict === 'accepted' ? 'Change accepted.' : 'Change rejected. The baseline stays as it was.')
+    : onDisk ? (frame.writable ? '' : `Cannot update this baseline: ${frame.reason}.`)
+      : 'Decisions made here go into the Markdown summary. The CLI can also update baseline files.';
+}
+
+/* Decisions */
+
+async function decide(verdict) {
+  const frame = frames[index];
+  const button = verdict ? $(verdict === 'accepted' ? 'accept' : 'reject') : $('undo');
+  if (button.disabled || button.hidden) return;
+  if (onDisk && (verdict === 'accepted' || frame.verdict === 'accepted')) {
+    frame.busy = true;
+    renderVerdict();
+    try {
+      const response = await fetch(`/api/frames/${frame.id}/${verdict ? 'accept' : 'undo'}`, { method: 'POST', headers: { 'x-frameledger': '1' } });
+      if (!response.ok) throw new Error(await response.text());
+      $('status').textContent = '';
+    } catch (error) {
+      $('status').textContent = error instanceof TypeError ? 'The FrameLedger process is not running, so nothing was written.' : error.message;
+      return;
+    } finally { frame.busy = false; renderVerdict(); }
+  }
+  frame.verdict = verdict;
+  renderFrames();
+  renderVerdict();
+  (verdict ? $('undo') : $('accept')).focus({ preventScroll: true });
+}
+$('accept').onclick = () => decide('accepted');
+$('reject').onclick = () => decide('rejected');
+$('undo').onclick = () => decide(undefined);
+
+/* Toolbar */
+
+for (const button of document.querySelectorAll('[data-view]')) button.onclick = () => { view = button.dataset.view; renderStage(); };
+$('follow').onchange = () => stageView?.setFollow?.($('follow').checked);
+$('zoom').onclick = () => {
+  const actual = $('stage').classList.toggle('actual');
+  $('zoom').setAttribute('aria-pressed', String(actual));
+};
+$('tolerance').oninput = () => { $('toleranceValue').value = $('tolerance').value; };
+$('tolerance').onchange = () => show(index, { keepView: true });
+
+const isLight = () => getComputedStyle(document.documentElement).colorScheme === 'light' || (getComputedStyle(document.documentElement).colorScheme !== 'dark' && !matchMedia('(prefers-color-scheme: dark)').matches);
+$('theme').onclick = () => {
+  const theme = isLight() ? 'dark' : 'light';
+  document.documentElement.dataset.theme = theme;
+  try { localStorage.setItem('frameledger-theme', theme); } catch { /* The choice lasts until the page closes. */ }
+};
+
+document.addEventListener('keydown', event => {
+  if (event.ctrlKey || event.metaKey || event.altKey || document.querySelector('dialog[open], :popover-open')) return;
+  const step = { j: 1, k: -1 }[event.key.toLowerCase()];
+  if (step && frames[index + step]) show(index + step);
+  else if (event.key.toLowerCase() === 'a') decide('accepted');
+  else if (event.key.toLowerCase() === 'r') decide('rejected');
+  else if (['1', '2', '3'].includes(event.key)) document.querySelectorAll('[data-view]')[event.key - 1].click();
+});
+
+/* Opening files */
+
+const dialog = $('openDialog');
+$('open').onclick = () => { $('openError').textContent = ''; dialog.showModal(); };
+const picked = {};
+function setFile(side, file) {
+  if (!file) return;
+  picked[side] = file;
+  $(`${side}Name`).textContent = file.name;
+  $('comparePair').disabled = !(picked.before && picked.after);
+}
+for (const side of ['before', 'after']) {
+  $(`${side}File`).onchange = event => setFile(side, event.target.files[0]);
+  const zone = $(`${side}Zone`);
+  zone.ondragover = event => { event.preventDefault(); zone.classList.add('over'); };
+  zone.ondragleave = () => zone.classList.remove('over');
+  zone.ondrop = event => { event.preventDefault(); zone.classList.remove('over'); setFile(side, event.dataTransfer.files[0]); };
+}
+// A file dropped outside a zone would otherwise replace the page.
+for (const type of ['dragover', 'drop']) addEventListener(type, event => event.preventDefault());
+
+$('openForm').onsubmit = async event => {
+  event.preventDefault();
+  try {
+    const { before, after } = picked;
+    const images = await Promise.all([toCanvas(before, before.name), toCanvas(after, after.name)]);
+    onDisk = false;
+    dialog.close();
+    openFrames([{ name: after.name, load: async () => images }], 'Your images');
+  } catch (error) { $('openError').textContent = error.message; }
+};
+$('folder').onchange = event => {
+  const files = new Map([...event.target.files].map(file => [file.webkitRelativePath, file]));
+  event.target.value = '';
+  const list = [...files].filter(([path]) => /-actual\.png$/i.test(path) && files.has(path.replace(/-actual\.png$/i, '-expected.png'))).map(([path, file]) => {
+    const expected = files.get(path.replace(/-actual\.png$/i, '-expected.png'));
+    return { name: path.split('/').slice(1).join('/').replace(/-actual\.png$/i, ''), load: () => Promise.all([toCanvas(expected, expected.name), toCanvas(file, file.name)]) };
   });
-  box(200,203,672,251,'#fff');label(revised?'Revenue trend':'Revenue history',218,231,17,'#18263b');
-  for(let i=0;i<4;i++) {g.fillStyle='#e1e7ee';g.fillRect(222,265+i*42,620,1);}
-  const bars=revised?[44,73,60,100,83,122,108,145,132,159]:[44,62,60,89,83,112,108,132,120,140];
-  bars.forEach((h,i)=>box(237+i*60,425-h,31,h,revised&&i===9?'#159a78':'#6f91c5',5));
-  return c;
-}
-function pixels(c) {return c.getContext('2d',{willReadFrequently:true}).getImageData(0,0,c.width,c.height).data;}
-function recompute() {
-  result=null;
-  if(pair.length!==2 || !pair[0] || !pair[1]) return;
-  const [a,b]=pair;
-  if(a.width!==b.width || a.height!==b.height) {
-    $('status').textContent='Images must have identical dimensions. Choose another image.';
-    $('percent').textContent=$('count').textContent=$('dimensions').textContent='—';
-    canvas.width=1;canvas.height=1;['export','report','save'].forEach(id=>$(id).disabled=true);return;
-  }
-  result=comparePixels(pixels(a),pixels(b),Number($('threshold').value));
-  $('percent').textContent=result.percent.toFixed(2)+'%';
-  $('count').textContent=result.changed.toLocaleString();
-  $('dimensions').textContent=a.width+' × '+a.height;
-  $('status').textContent='Comparison ready · threshold '+$('threshold').value;
-  ['export','report','save'].forEach(id=>$(id).disabled=false); draw();
-}
-function draw() {
-  if(!result)return;
-  const [a,b]=pair,w=a.width,h=a.height;
-  canvas.width=mode==='side'?w*2:w;canvas.height=h;
-  ctx.drawImage(a,0,0);
-  if(mode==='side')ctx.drawImage(b,w,0);
-  if(mode==='split') {
-    const x=Math.round(w*Number($('split').value)/100);
-    ctx.save();ctx.beginPath();ctx.rect(x,0,w-x,h);ctx.clip();ctx.drawImage(b,0,0);ctx.restore();
-    ctx.fillStyle='#83e0c0';ctx.fillRect(Math.min(w-2,x),0,2,h);
-  }
-  if(mode==='heat') {
-    ctx.drawImage(b,0,0);
-    const overlay=surface(w,h), og=overlay.getContext('2d');
-    og.putImageData(new ImageData(result.heatmap,w,h),0,0);ctx.drawImage(overlay,0,0);
-  }
-}
-function restore() {
-  pair=[demoImage(false),demoImage(true)];
-  $('nameA').textContent='Demo · original';$('nameB').textContent='Demo · updated';
-  $('fileA').value='';$('fileB').value='';recompute();
-}
-const revisions=[0,0];
-async function load(file,index) {
-  if(!file)return;
-  const version=++revisions[index];
-  if(!['image/png','image/jpeg','image/webp'].includes(file.type)) {
-    $('status').textContent='Choose a PNG, JPEG or WebP image.';return;
-  }
-  if(file.size>20*1024*1024) {$('status').textContent='Image exceeds the 20 MB limit.';return;}
-  $('status').textContent='Loading image…';
-  try {
-    const bitmap=await createImageBitmap(file);
-    if(version!==revisions[index]) {bitmap.close();return;}
-    if(bitmap.width*bitmap.height>4000000) {bitmap.close();throw new Error('Use an image of up to 4 million pixels.');}
-    const c=surface(bitmap.width,bitmap.height);c.getContext('2d').drawImage(bitmap,0,0);bitmap.close();
-    pair[index]=c;$(index?'nameB':'nameA').textContent=file.name;recompute();
-  } catch(e) {if(version===revisions[index]) $('status').textContent=e.message||'Unable to read image.';}
-}
-['A','B'].forEach((letter,i)=>{
-  $('file'+letter).onchange=e=>load(e.target.files[0],i);
-  const drop=$('drop'+letter);
-  drop.ondragover=e=>{e.preventDefault();drop.classList.add('drag');};
-  drop.ondragleave=()=>drop.classList.remove('drag');
-  drop.ondrop=e=>{e.preventDefault();drop.classList.remove('drag');load(e.dataTransfer.files[0],i);};
-});
-document.querySelectorAll('[data-mode]').forEach(button=>button.onclick=()=>{
-  mode=button.dataset.mode;
-  document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b===button)));
-  $('splitControl').hidden=mode!=='split';draw();
-});
-$('threshold').oninput=()=>{$('thresholdValue').value=$('threshold').value;recompute();};
-$('split').oninput=()=>{$('splitValue').value=$('split').value+'%';draw();};
-$('demo').onclick=()=>{revisions[0]++;revisions[1]++;restore();};
-$('theme').onclick=()=>{
-  const light=document.documentElement.dataset.theme!=='light';
-  document.documentElement.dataset.theme=light?'light':'dark';
-  try {localStorage.setItem('frameledger-theme',light?'light':'dark');} catch {}
+  if (!list.length) { $('openError').textContent = 'No pairs found. The folder needs files ending in -expected.png and -actual.png.'; return; }
+  onDisk = false;
+  dialog.close();
+  openFrames(list, `${list.length} failed screenshot${list.length === 1 ? '' : 's'}`);
 };
-try {document.documentElement.dataset.theme=localStorage.getItem('frameledger-theme')||'dark';} catch {}
-$('export').onclick=()=>{
-  if(!result)return;
-  canvas.toBlob(blob=>{
-    if(!blob)return;
-    const url=URL.createObjectURL(blob), a=document.createElement('a');
-    a.href=url;a.download='frameledger-'+mode+'.png';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
-  },'image/png');
+$('openSamples').onclick = () => { onDisk = false; dialog.close(); openFrames(samples.map(s => ({ ...s })), 'Sample screenshots'); };
+
+/* Export */
+
+function download(blob, name) {
+  const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+const stem = () => frames[index].name.split('/').pop().replace(/\.\w+$/, '');
+const exporters = {
+  report() {
+    const { before, after, result } = pair;
+    const html = buildReport({ title: frames[index].name, result, before: before.toDataURL(), after: after.toDataURL(), marks: markedCanvas(after, result).toDataURL() });
+    download(new Blob([html], { type: 'text/html' }), `${stem()}-report.html`);
+    return 'Report downloaded.';
+  },
+  async png() {
+    const blob = await new Promise(resolve => markedCanvas(pair.after, pair.result).toBlob(resolve, 'image/png'));
+    if (!blob) throw new Error('The image could not be created.');
+    download(blob, `${stem()}-marks.png`);
+    return 'Marked image downloaded.';
+  },
+  async markdown() {
+    const text = frames.filter(f => f.result).map(f => toMarkdown(f.name, f.result, f.verdict)).join('\n\n');
+    try { await navigator.clipboard.writeText(text); return 'Markdown summary copied.'; }
+    catch { download(new Blob([text], { type: 'text/markdown' }), 'frameledger-summary.md'); return 'Clipboard unavailable, so the summary was downloaded.'; }
+  },
 };
-restore();
-function imageData(c) {return c.toDataURL('image/png');}
-function download(content,type,name) {
-  const url=URL.createObjectURL(new Blob([content],{type}));
-  const a=document.createElement('a');a.href=url;a.download=name;a.click();
-  setTimeout(()=>URL.revokeObjectURL(url),1000);
-}
-function heatImage() {
-  const c=surface(pair[0].width,pair[0].height);
-  const g=c.getContext('2d');g.drawImage(pair[1],0,0);
-  const overlay=surface(c.width,c.height);
-  overlay.getContext('2d').putImageData(new ImageData(result.heatmap,c.width,c.height),0,0);
-  g.drawImage(overlay,0,0);return imageData(c);
-}
-$('report').onclick=()=>{
-  if(!result)return;
-  try {
-    const html=buildReport({before:imageData(pair[0]),after:imageData(pair[1]),heatmap:heatImage(),
-      percent:result.percent,changed:result.changed,width:pair[0].width,height:pair[0].height,threshold:$('threshold').value});
-    download(html,'text/html','frameledger-report.html');
-  } catch {$('status').textContent='Unable to create report.';}
+for (const button of document.querySelectorAll('[data-export]')) button.onclick = async () => {
+  $('exportMenu').hidePopover();
+  if (!pair) return;
+  try { $('status').textContent = await exporters[button.dataset.export](); } catch (error) { $('status').textContent = error.message; }
 };
-async function fromData(src) {
-  const img=new Image();img.src=src;await img.decode();
-  const c=surface(img.width,img.height);c.getContext('2d').drawImage(img,0,0);return c;
-}
-async function renderHistory() {
-  const entries=await historyAction('list');
-  const list=$('historyList');list.replaceChildren();
-  if(!entries.length) {list.textContent='No saved comparisons yet.';return;}
-  for(const entry of entries) {
-    const row=document.createElement('div');row.className='history-row';
-    const label=document.createElement('span');label.textContent=new Date(entry.id).toLocaleString()+' · '+entry.percent.toFixed(2)+'%';
-    const open=document.createElement('button');open.textContent='Open';
-    open.onclick=async()=>{
-      try {
-        const images=await Promise.all([fromData(entry.before),fromData(entry.after)]);
-        revisions[0]++;revisions[1]++;pair=images;
-        $('nameA').textContent='Saved baseline';$('nameB').textContent='Saved revision';
-        $('threshold').value=entry.threshold;$('thresholdValue').value=entry.threshold;recompute();
-      } catch {$('status').textContent='Unable to open saved session.';}
+
+/* Saved comparisons, kept in IndexedDB. Entries from 1.x have no name. */
+
+async function renderSaved() {
+  let entries;
+  try { entries = await historyAction('list'); } catch { $('saved').textContent = 'This browser does not allow local storage here.'; return; }
+  if (!entries.length) { $('saved').textContent = 'Nothing saved yet.'; return; }
+  $('saved').replaceChildren(...entries.map(entry => {
+    const name = entry.name ?? 'Comparison';
+    const row = document.createElement('li');
+    const open = Object.assign(document.createElement('button'), { type: 'button', textContent: name });
+    open.append(Object.assign(document.createElement('small'), { textContent: new Date(entry.id).toLocaleString('en', { dateStyle: 'medium', timeStyle: 'short' }) }));
+    open.onclick = () => {
+      $('savedMenu').hidePopover();
+      onDisk = false;
+      $('tolerance').value = $('toleranceValue').value = entry.threshold;
+      const load = async url => toCanvas(await (await fetch(url)).blob(), name);
+      openFrames([{ name, load: () => Promise.all([load(entry.before), load(entry.after)]) }], 'Saved comparison');
     };
-    const remove=document.createElement('button');remove.textContent='Remove';
-    remove.onclick=async()=>{try {await historyAction('delete',entry.id);await renderHistory();} catch {$('status').textContent='Unable to remove session.';}};
-    row.append(label,open,remove);list.append(row);
-  }
+    const remove = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Remove' });
+    remove.setAttribute('aria-label', `Remove ${name}`);
+    remove.onclick = async () => { try { await historyAction('delete', entry.id); } catch { $('status').textContent = 'The comparison could not be removed.'; } renderSaved(); };
+    row.append(open, remove);
+    return row;
+  }));
 }
-$('save').onclick=async()=>{
-  if(!result)return;
+$('savedMenu').addEventListener('toggle', event => { if (event.newState === 'open') renderSaved(); });
+$('save').onclick = async () => {
+  if (!pair) return;
   try {
-    await historyAction('save',{id:Date.now(),before:imageData(pair[0]),after:imageData(pair[1]),
-      threshold:Number($('threshold').value),percent:result.percent});
-    await renderHistory();$('status').textContent='Comparison saved locally.';
-  } catch {$('status').textContent='Unable to save. Browser storage may be full.';}
+    await historyAction('save', { id: Date.now(), name: frames[index].name, before: pair.before.toDataURL(), after: pair.after.toDataURL(), threshold: pair.result.tolerance });
+    await renderSaved();
+  } catch { $('saved').textContent = 'Not saved. The browser storage may be full.'; }
 };
-renderHistory().catch(()=>{$('historyList').textContent='Local history is unavailable in this browser.';});
+
+/* Start */
+
+try { const theme = localStorage.getItem('frameledger-theme'); if (theme) document.documentElement.dataset.theme = theme; } catch { /* Follow the system theme. */ }
+const review = ['127.0.0.1', 'localhost'].includes(location.hostname) ? await fetch('/api/review').then(r => (r.ok ? r.json() : null)).catch(() => null) : null;
+if (review?.length) {
+  onDisk = true;
+  const load = async path => { const r = await fetch(path); if (!r.ok) throw new Error('This screenshot is no longer on disk.'); return toCanvas(await r.blob()); };
+  await openFrames(review.map(({ accepted, ...frame }, id) => ({ ...frame, id, verdict: accepted ? 'accepted' : undefined, load: () => Promise.all([load(`/api/frames/${id}/before`), load(`/api/frames/${id}/after`)]) })), 'Baselines on this computer');
+} else await openFrames(samples.map(s => ({ ...s })), 'Sample screenshots');
