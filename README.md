@@ -35,6 +35,8 @@ A baseline is only written when it can be identified with certainty: FrameLedger
 
 The GitHub Action writes the list of changes as a comment when screenshots fail, and updates that comment on every push. The enlarged images are HTML files in the job's artifacts.
 
+[![The comment: one failed screenshot, with rows added, moved and recolored](docs/pull-request.png)](https://github.com/Zulaoh/frameledger/pull/2)
+
 ```yaml
 permissions:
   contents: read

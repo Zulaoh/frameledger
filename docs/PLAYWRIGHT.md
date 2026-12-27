@@ -70,10 +70,11 @@ jobs:
 | Input | Default | Meaning |
 | --- | --- | --- |
 | `results` | `test-results` | Playwright's `outputDir`, relative to `working-directory` |
-| `working-directory` | `.` | Folder with the Playwright project and `frameledger.json` |
+| `working-directory` | `.` | Folder with the `package.json` of the Playwright project, and `frameledger.json` |
 | `tolerance` | `16` | Channel difference that still counts as equal, 0 to 255 |
 | `name` | `frameledger` | Name of the artifact and of the comment |
 
+- **"test-results does not exist"** means `working-directory` is not where Playwright wrote its results. By default that is next to the nearest `package.json`, even when `playwright.config` is in a subfolder.
 - **Matrix jobs and shards** need a different `name` each, such as `frameledger-${{ matrix.shard }}`. Otherwise they replace each other's comment.
 - **Pull requests from forks** get a read-only token from GitHub, so no comment is possible. The same list is in the job summary.
 - The job needs Node.js 22 or newer.
