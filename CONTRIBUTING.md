@@ -1,3 +1,25 @@
 # Contributing
 
-Open an issue describing a reproducible problem or a focused improvement. For code changes, keep modules small, add tests for comparison logic, and run `npm test` before opening a pull request.
+Bug reports are the most useful contribution, above all a pair of screenshots that FrameLedger describes badly. Remove private information from images before attaching them.
+
+## Set up
+
+You need Node.js 22 or newer.
+
+```sh
+npm install
+npm test
+npx playwright install chromium
+npm run test:browser
+```
+
+`npm start` serves the studio. There is no build step: edit a file and reload.
+
+## Making a change
+
+- Engine changes in `align.mjs` or `compare.mjs` need a test in `test/compare.test.mjs`. The `page()` helper there builds synthetic screenshots in one line.
+- Code that writes files belongs in `review.mjs`. It must never overwrite a baseline it cannot identify with certainty.
+- Interface changes should work from the keyboard, in both themes and at 360 px wide.
+- Please open an issue before adding a dependency.
+
+Images in `docs/` and `examples/` are recorded from the real app by `npm run docs:media`. Continuous integration refreshes them on `main`.

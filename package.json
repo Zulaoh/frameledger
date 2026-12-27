@@ -1,22 +1,27 @@
 {
   "name": "frameledger",
-  "version": "1.1.0",
-  "private": true,
+  "version": "2.0.0",
   "type": "module",
-  "description": "Local visual comparison workspace for interface screenshots",
+  "description": "Review screenshot changes like a text diff: see what was added, removed, moved or recolored, then accept baselines one by one.",
+  "keywords": ["visual-regression", "screenshot-testing", "image-diff", "playwright", "visual-testing", "cli"],
+  "homepage": "https://zulaoh.github.io/frameledger/",
+  "repository": { "type": "git", "url": "git+https://github.com/Zulaoh/frameledger.git" },
+  "bugs": "https://github.com/Zulaoh/frameledger/issues",
+  "license": "MIT",
+  "bin": { "frameledger": "cli.mjs" },
+  "files": ["*.mjs", "index.html", "styles.css", "favicon.svg"],
   "scripts": {
     "start": "node server.mjs",
-    "test": "node --test",
-    "demo:gif": "node scripts/demo.mjs",
-    "test:browser": "node scripts/smoke.mjs"
+    "test": "node --test test/*.test.mjs",
+    "test:browser": "node scripts/smoke.mjs",
+    "docs:media": "node scripts/demo.mjs"
   },
-  "engines": {
-    "node": ">=20"
-  },
-  "license": "MIT",
-  "devDependencies": {
-    "gifenc": "^1.0.3",
-    "playwright": "^1.66.1",
+  "engines": { "node": ">=22" },
+  "dependencies": {
     "pngjs": "^7.0.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "gifenc": "^1.0.3"
   }
 }

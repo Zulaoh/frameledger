@@ -1,0 +1,23 @@
+name: Wrong or confusing diff
+description: FrameLedger described a pair of screenshots badly
+labels: [bug]
+body:
+  - type: textarea
+    id: images
+    attributes:
+      label: Before and after
+      description: Attach both images. Remove private information first.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What changed, and what did FrameLedger say?
+      placeholder: I added a banner at the top, but it reported...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and system
+      placeholder: 2.0.0, Windows 11, Node 24, or the online demo in Firefox
