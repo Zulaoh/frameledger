@@ -1,0 +1,30 @@
+# Only for this pull request: shows the published action on a real screenshot failure.
+name: Screenshot demo
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  screenshots:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Record the baseline
+        working-directory: demo
+        env:
+          DEMO_PAGE: before.html
+        run: npx playwright test --update-snapshots
+      - name: Test the page
+        working-directory: demo
+        env:
+          DEMO_PAGE: after.html
+        run: npx playwright test
+      - uses: Zulaoh/frameledger@v2.2.0
+        if: ${{ !cancelled() }}
+        with:
+          working-directory: demo
