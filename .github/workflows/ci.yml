@@ -65,3 +65,16 @@ jobs:
           gh release view "v$version" > /dev/null 2>&1 && exit 0
           awk -v v="## $version" '$0 == v {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
           gh release create "v$version" --target "$(git rev-parse HEAD)" --title "v$version" --notes-file notes.md
+      - name: Install the release as the README says
+        run: |
+          version=$(node -p "require('./package.json').version")
+          before="$PWD/examples/checkout-before.png"
+          after="$PWD/examples/checkout-after.png"
+          mkdir "$RUNNER_TEMP/install"
+          cd "$RUNNER_TEMP/install"
+          npm init -y > /dev/null
+          npm install --save-dev "https://github.com/Zulaoh/frameledger/archive/refs/tags/v$version.tar.gz"
+          npx frameledger diff "$before" "$before"
+          code=0
+          npx frameledger diff "$before" "$after" || code=$?
+          test "$code" -eq 1
