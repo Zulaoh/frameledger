@@ -123,3 +123,42 @@ test('marks and Markdown reflect the entries', () => {
   assert.ok(paintMarks(b, r)[0] > 150);
   assert.match(toMarkdown('home', r, 'accepted'), /\*\*home\*\* \(accepted\).*\n\n\| No\./);
 });
+
+test('an ignored area hides its own changes and nothing else', () => {
+  const a = page(100, 80, [{ y: 5, h: 10, seed: 1 }]);
+  const b = page(100, 80, [{ y: 5, h: 10, seed: 1 }, { x: 10, y: 30, w: 20, h: 10, seed: 2 }, { x: 60, y: 60, w: 20, h: 10, seed: 3 }]);
+  const r = compareImages(a, b, 16, [[10, 30, 20, 10]]);
+  assert.equal(r.entries.length, 1);
+  assert.ok(r.entries[0].y >= 60);
+  assert.equal(compareImages(a, b, 16, [[0, 0, 500, 500]]).identical, true);
+});
+
+test('an ignored area follows its rows when they move', () => {
+  const blocks = (push, clock) => [{ y: 10, h: 40, seed: 1 }, { x: 10, y: 70 + push, w: 60, h: 20, seed: clock }, { y: 110 + push, h: 100, seed: 3 }];
+  const a = page(120, 240, blocks(0, 4));
+  const b = page(120, 280, [...blocks(40, 5), { y: 55, h: 30, seed: 8 }]);
+  assert.ok(kinds(compareImages(a, b)).includes('changed'));
+  assert.deepEqual(kinds(compareImages(a, b, 16, [[10, 70, 60, 20]])), ['added', 'moved']);
+});
+
+test('invalid ignored areas are rejected', () => {
+  const a = page(4, 4, []);
+  for (const region of [[0, 0, 0, 1], [0, 0, 1], [-1, 0, 1, 1], [0, 0, 1.5, 1], [NaN, 0, 1, 1]]) assert.throws(() => compareImages(a, a, 16, [region]), RangeError);
+});
+
+test('a page too tall for one exact alignment is split at unique rows', () => {
+  // Like text, no two of these rows are the same.
+  const rows = (list, height) => {
+    const image = page(64, height, []);
+    list.forEach((seed, i) => { for (let r = 0; r < 20; r++) image.data.set([seed & 255, seed >> 8, r * 10], ((i * 30 + r) * 64 + (r % 7) * 5) * 4); });
+    return image;
+  };
+  const list = Array.from({ length: 400 }, (_, i) => i + 1);
+  const a = rows(list, 12000);
+  const b = rows([...list.slice(0, 5), 900, 901, ...list.slice(5, 300), 950, ...list.slice(301)], 12060);
+  const r = compareImages(a, b);
+  assert.equal(r.tooTall, false);
+  assert.deepEqual(kinds(r), ['added', 'moved', 'changed']);
+  assert.equal(r.entries[0].h, 60);
+  assert.equal(r.runs.reduce((sum, run) => sum + (run.type === 'cut' ? 0 : run.n), 0), 12060, 'every row of the revision is covered once');
+});

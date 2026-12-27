@@ -6,6 +6,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PNG } from 'pngjs';
+import { fileURLToPath } from 'node:url';
+import { loadConfig, regionsFor, saveRegions } from '../config.mjs';
 import { acceptFrame, pairFolders, pairPlaywright, undoFrame } from '../review.mjs';
 import { createApp } from '../server.mjs';
 
@@ -72,6 +74,7 @@ test('the server writes only for its own page', async t => {
   assert.equal(await call('/api/frames/9/before'), 404);
   assert.equal(await call('/', 'GET', { host: 'evil.example' }), 403);
   assert.equal(await call('/api/frames/0/accept', 'POST'), 405);
+  assert.equal(await call('/api/frames/0/ignore', 'POST'), 405);
   assert.deepEqual(await readFile(frames[0].target), OLD);
   assert.equal(await call('/api/frames/0/accept', 'POST', { 'x-frameledger': '1' }), 204);
   assert.deepEqual(await readFile(frames[0].target), NEW);
@@ -88,4 +91,27 @@ test('diff prints the ledger, writes a report and sets the exit code', async t =
   assert.equal(JSON.parse((await run('diff', before, after, '--json')).stdout).identical, false);
   assert.equal((await run('nope')).code, 2);
   assert.equal((await run('diff', before, join(dir, 'missing.png'))).code, 2);
+});
+
+test('ignored areas come from the command line and frameledger.json', async t => {
+  const dir = await project(t, { 'a/old.png': OLD, 'new.png': NEW, 'frameledger.json': '{"ignore":{"a/*.png":[[0,0,20,20]]}}' });
+  const diff = (cwd, ...args) => new Promise(done => execFile(process.execPath, [fileURLToPath(cli), 'diff', join(dir, 'a/old.png'), join(dir, 'new.png'), ...args], { cwd }, (error, stdout, stderr) => done({ code: error?.code ?? 0, stdout, stderr })));
+  assert.equal((await diff(dir)).code, 0, 'the pattern matches the baseline path');
+  assert.equal((await diff(tmpdir())).code, 1, 'no config there');
+  assert.equal((await diff(tmpdir(), '--ignore', '0,0,20,5')).code, 0);
+  const wrong = await diff(tmpdir(), '--ignore', '0,0,,5');
+  assert.equal(wrong.code, 2);
+  assert.match(wrong.stderr, /four whole numbers/);
+  await writeFile(join(dir, 'frameledger.json'), '{"ignore":{"x":[[1]]}}');
+  assert.match((await diff(dir)).stderr, /"x" needs a list/);
+});
+
+test('the studio edits one screenshot and keeps the rest of the config', async t => {
+  const dir = await project(t, { 'frameledger.json': '{"note":"mine","ignore":{"*.png":[[1,1,2,2]]}}' });
+  const path = join(dir, 'frameledger.json');
+  await saveRegions('home.png', [[0, 0, 5, 5]], path);
+  assert.deepEqual(regionsFor(await loadConfig(path), 'home.png'), { own: [[0, 0, 5, 5]], shared: [[1, 1, 2, 2]] });
+  await assert.rejects(saveRegions('home.png', [['0']], path), /Invalid/);
+  await saveRegions('home.png', [], path);
+  assert.deepEqual(await loadConfig(path), { note: 'mine', ignore: { '*.png': [[1, 1, 2, 2]] } });
 });

@@ -38,6 +38,26 @@ async function studio() {
   await page.keyboard.press('k');
   await page.getByText('64 rows added').waitFor();
 
+  await page.keyboard.press('n');
+  await page.getByText('1 of 3', { exact: true }).waitFor();
+  await entries.nth(2).click();
+  assert.equal(await page.locator('.detail canvas').count(), 2);
+  await page.getByRole('button', { name: 'Always ignore this area' }).click();
+  await page.locator('#ignored li').waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('#entries > li').length === 2);
+  await page.reload();
+  await page.locator('#ignored li').waitFor();
+  await page.getByRole('button', { name: /^Stop ignoring/ }).click();
+  await entries.nth(2).waitFor();
+  await page.keyboard.press('i');
+  const after = await page.locator('.aligned canvas').nth(1).boundingBox();
+  await page.mouse.move(after.x + 10, after.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(after.x + 60, after.y + 220);
+  await page.mouse.up();
+  await page.getByRole('button', { name: /^Stop ignoring/ }).click();
+  await page.locator('#ignoredPanel').waitFor({ state: 'hidden' });
+
   await page.getByRole('button', { name: 'Wipe' }).click();
   await page.getByRole('slider', { name: /divider/ }).press('ArrowRight');
   await page.getByRole('button', { name: 'Marks' }).click();
@@ -96,6 +116,16 @@ test('orders', async ({ page }) => { await page.goto(${JSON.stringify(html(extra
   await page.getByRole('button', { name: 'Undo decision' }).click();
   await page.getByText('Baseline file updated.').waitFor({ state: 'hidden' });
   assert.notEqual((await runTests()).status, 0, 'undo restores the old baseline');
+
+  await page.keyboard.press('i');
+  const before = await page.locator('.aligned canvas').first().boundingBox();
+  await page.mouse.move(before.x + 5, before.y + 5);
+  await page.mouse.down();
+  await page.mouse.move(before.x + 80, before.y + 25);
+  await page.mouse.up();
+  await page.locator('#ignored li').waitFor();
+  const { ignore } = JSON.parse(await readFile(join(fixture, 'frameledger.json'), 'utf8'));
+  assert.match(Object.keys(ignore)[0], /orders.*\.png$/);
 }
 
 async function urlCommands() {
@@ -110,6 +140,9 @@ async function urlCommands() {
 try {
   await Promise.all([studio(), playwrightProject(), urlCommands()]);
   console.log('Studio, Playwright review with accept and undo, and URL commands passed.');
+} catch (error) {
+  console.error(error); // Before the cleanup, which can fail while a sibling check still runs.
+  process.exitCode = 1;
 } finally {
   review?.kill();
   await browser.close();

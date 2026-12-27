@@ -35,14 +35,21 @@ try {
   await page.keyboard.press('1');
   await settle();
   await frame(1600);
-  for (const entry of [0, 2]) { await page.locator('#entries button').nth(entry).click(); await settle(); await frame(1100); }
+  for (let i = 0; i < 3; i++) { await page.keyboard.press('n'); await settle(); if (i !== 1) await frame(1400); }
   await page.keyboard.press('a');
   await settle();
   await frame(1300);
   await page.keyboard.press('j');
   await page.getByText('48 rows removed').waitFor();
   await settle();
-  await frame(1800);
+  await frame(1600);
+  // The arrival time changes on every run: ignore it.
+  for (let i = 0; i < 5; i++) await page.keyboard.press('n');
+  await settle();
+  await frame(1500);
+  await page.getByRole('button', { name: 'Always ignore this area' }).click();
+  await settle();
+  await frame(1900);
   gif.finish();
   await writeFile(new URL('demo.gif', docs), gif.bytes());
 
@@ -53,6 +60,7 @@ try {
   await writeFile(new URL('checkout-before.png', examples), Buffer.from(pair[0], 'base64'));
   await writeFile(new URL('checkout-after.png', examples), Buffer.from(pair[1], 'base64'));
 
+  await page.keyboard.press('n');
   await page.setViewportSize({ width: 1360, height: 800 });
   await settle();
   await page.screenshot({ path: new URL('aligned-light.png', docs).pathname.replace(/^\/([A-Z]:)/i, '$1') });
