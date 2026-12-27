@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101724"><title>FrameLedger — Visual comparison studio</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<header><a class="brand" href="./"><span class="logo">▧</span> FrameLedger <small>STUDIO</small></a><button id="theme" class="subtle" aria-label="Switch color theme">◐ Theme</button></header>
+<main>
+<div class="intro"><div><div class="eyebrow">VISUAL WORKSPACE</div><h1>Compare with clarity<span>.</span></h1><p>Inspect interface changes, measure differences and export a visual record.</p></div><span class="local">● Local processing</span></div>
+<section class="workspace" aria-label="Comparison workspace">
+<aside>
+<div class="eyebrow">01 / INPUTS</div><h2>Image pair</h2>
+<label class="upload" id="dropA"><span class="upload-icon">▧</span><strong>Baseline</strong><small id="nameA">Demo · original</small><input id="fileA" type="file" accept="image/png,image/jpeg,image/webp"></label>
+<label class="upload" id="dropB"><span class="upload-icon">▧</span><strong>Revision</strong><small id="nameB">Demo · updated</small><input id="fileB" type="file" accept="image/png,image/jpeg,image/webp"></label>
+<button id="demo" class="subtle full">Restore demo pair</button>
+<hr><div class="eyebrow">02 / SETTINGS</div><h2>Difference sensitivity</h2>
+<label for="threshold">Channel tolerance <output id="thresholdValue">16</output></label>
+<input id="threshold" type="range" min="0" max="255" value="16">
+<p class="hint">Lower values highlight smaller color changes.</p>
+</aside>
+<section class="viewer">
+<div class="viewer-head"><div><div class="eyebrow">03 / INSPECT</div><h2>Comparison canvas</h2></div><button id="export" class="primary">Export PNG ↓</button></div>
+<div class="tabs" role="group" aria-label="Comparison mode"><button data-mode="split" aria-pressed="true">Split</button><button data-mode="side" aria-pressed="false">Side by side</button><button data-mode="heat" aria-pressed="false">Heatmap</button></div>
+<div class="stage"><canvas id="canvas" aria-label="Image comparison preview"></canvas></div>
+<div id="splitControl"><label for="split">Divider <output id="splitValue">50%</output></label><input id="split" type="range" min="0" max="100" value="50"></div>
+<p id="status" role="status" aria-live="polite"></p>
+<div class="stats"><div><small>Changed pixels</small><strong id="percent">—</strong></div><div><small>Pixel count</small><strong id="count">—</strong></div><div><small>Dimensions</small><strong id="dimensions">—</strong></div></div>
+</section>
+</section>
+<footer>FrameLedger · Open-source visual comparison · Images stay in your browser.</footer>
+</main><script type="module" src="./app.mjs"></script>
+</body></html>
