@@ -27,7 +27,7 @@ export function markedCanvas(after, result, flat = false) {
 }
 
 /** Both images with ribbons joining the rows that match. */
-function alignedView(stage, { before, after, result, onPick }) {
+function alignedView(stage, { before, after, result, onPick, onDraw }) {
   const svg = shape('svg', { class: 'links', 'aria-hidden': 'true' });
   const size = canvas => node('small', { textContent: `${canvas.width} × ${canvas.height}` });
   const root = node('div', { className: 'aligned' },
@@ -64,6 +64,14 @@ function alignedView(stage, { before, after, result, onPick }) {
       rect.addEventListener('click', () => onPick(index));
       svg.append(rect);
     };
+    for (const [x, y, w, h] of result.ignore) {
+      const cover = (left, top, height) => svg.append(shape('rect', { class: 'ignored-area', x: left + x * scale, y: at(top), width: Math.min(w, before.width - x) * scale, height: height * scale }));
+      cover(lx, y, Math.min(h, before.height - y));
+      for (const run of result.runs) {
+        const [top, bottom] = [Math.max(y, run.a), Math.min(y + h, run.a + run.n)];
+        if (run.type === 'keep' && bottom > top) cover(rx, top - run.a + run.b, bottom - top);
+      }
+    }
     for (const run of result.runs) if (run.type === 'keep' && run.a === run.b) ribbon(run.a, run.n, run.b, run.n, 'still');
     result.entries.forEach((e, i) => {
       if (e.kind === 'resized') return;
@@ -90,21 +98,90 @@ function alignedView(stage, { before, after, result, onPick }) {
     };
     requestAnimationFrame(step);
   }
+  drawArea(stage, [before, after], result, onDraw);
   return {
+    locate(index) {
+      const [e, scale] = [result.entries[index], before.clientWidth / before.width];
+      return { top: stagePosition(stage, before) + (e.kind === 'removed' ? e.ay : e.y) * scale, height: Math.max(e.h, e.kind === 'removed' ? e.ah : 0) * scale };
+    },
     reveal(index) {
       selected = index;
       draw();
       const e = result.entries[index];
-      scrollTo(stage, before.offsetTop + Math.min(e.y, e.ay) * (before.clientWidth / before.width));
+      scrollTo(stage, stagePosition(stage, before) + Math.min(e.y, e.ay) * (before.clientWidth / before.width));
     },
   };
+}
+
+const stagePosition = (stage, element) => element.getBoundingClientRect().top - stage.getBoundingClientRect().top + stage.scrollTop;
+
+/** While the stage has the class "drawing", a drag over either image reports that rectangle in baseline pixels. */
+function drawArea(stage, canvases, result, onDraw) {
+  for (const canvas of canvases) {
+    canvas.onpointerdown = down => {
+      if (!stage.classList.contains('drawing') || down.button) return;
+      down.preventDefault();
+      canvas.setPointerCapture(down.pointerId);
+      const box = node('div', { className: 'drawing-box' });
+      const root = canvas.parentElement;
+      root.append(box);
+      let region;
+      canvas.onpointermove = move => {
+        const [bounds, origin] = [canvas.getBoundingClientRect(), root.getBoundingClientRect()];
+        const inside = (value, from, to) => Math.min(to, Math.max(from, value));
+        const [x1, x2] = [down.clientX, inside(move.clientX, bounds.left, bounds.right)].sort((p, q) => p - q);
+        const [y1, y2] = [down.clientY, inside(move.clientY, bounds.top, bounds.bottom)].sort((p, q) => p - q);
+        Object.assign(box.style, { left: `${x1 - origin.left}px`, top: `${y1 - origin.top}px`, width: `${x2 - x1}px`, height: `${y2 - y1}px` });
+        const scale = canvas.width / bounds.width;
+        region = [x1 - bounds.left, y1 - bounds.top, x2 - x1, y2 - y1].map(value => Math.round(value * scale));
+      };
+      canvas.onpointerup = canvas.onpointercancel = event => {
+        canvas.onpointermove = canvas.onpointerup = canvas.onpointercancel = null;
+        box.remove();
+        if (event.type === 'pointercancel' || !region || region[2] < 2 || region[3] < 2) return;
+        if (canvas === canvases[1]) {
+          // Drawn on the new image: follow the row back to where the baseline has it.
+          const run = result.runs.find(r => r.type === 'keep' && region[1] + region[3] > r.b && region[1] < r.b + r.n);
+          if (!run) return onDraw(null);
+          const top = Math.max(region[1], run.b);
+          region = [region[0], top - run.b + run.a, region[2], region[1] + region[3] - top];
+        }
+        onDraw(region);
+      };
+    };
+  }
+}
+
+/** Two canvases around one entry at the same scale, or null when there is nothing to enlarge. */
+export function cropPair(before, after, e) {
+  if (['moved', 'resized'].includes(e.kind)) return null;
+  const [pad, least, most] = [10, 96, 440];
+  const w = Math.min(after.width, most, Math.max(e.w + pad * 2, least));
+  // A wide entry starts at its left edge, where text usually does.
+  const x = Math.max(0, Math.min(after.width - w, Math.round(e.w > w ? e.x - pad : e.x + e.w / 2 - w / 2)));
+  const crop = (canvas, y, h, text) => {
+    const top = Math.max(0, y - pad);
+    const height = Math.min(canvas.height - top, Math.min(h, 400) + pad * 2);
+    const copy = node('canvas', { width: w, height });
+    copy.getContext('2d').drawImage(canvas, x, top, w, height, 0, 0, w, height);
+    return node('figure', {}, node('figcaption', { textContent: text }), label(copy, `${text}, enlarged`));
+  };
+  return [
+    ...(e.kind === 'added' ? [] : [crop(before, e.ay, e.ah, 'Before')]),
+    ...(e.kind === 'removed' ? [] : [crop(after, e.y, e.h, 'After')]),
+  ];
 }
 
 /** A box that points at one entry, for the views that show a single image. */
 function spotlight(stage, plate, after, result) {
   const box = node('div', { className: 'spotlight', hidden: true });
   plate.append(box);
+  const scale = () => plate.clientWidth / after.width;
   return {
+    locate(index) {
+      const e = result.entries[index];
+      return { top: stagePosition(stage, plate) + e.y * scale(), height: e.h * scale() };
+    },
     reveal(index) {
       const e = result.entries[index];
       const percent = (value, total) => `${(100 * value) / total}%`;
@@ -113,7 +190,7 @@ function spotlight(stage, plate, after, result) {
       box.hidden = false;
       box.getAnimations().forEach(a => a.cancel());
       if (!calm.matches) box.animate([{ outlineOffset: '18px', opacity: 0 }, { outlineOffset: '3px', opacity: 1 }], { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)' });
-      scrollTo(stage, plate.offsetTop + e.y * (plate.clientWidth / after.width));
+      scrollTo(stage, stagePosition(stage, plate) + e.y * scale());
     },
   };
 }
@@ -131,6 +208,8 @@ function wipeView(stage, { before, after, result }) {
   range.addEventListener('input', move);
   move();
   stage.replaceChildren(plate);
+  // Sweep in from the side once, so the two layers explain themselves.
+  if (!calm.matches) plate.animate([{ '--at': '96%' }, { '--at': '50%' }], { duration: 620, easing: 'cubic-bezier(.2,.8,.2,1)' });
   return spotlight(stage, plate, { width }, result);
 }
 
