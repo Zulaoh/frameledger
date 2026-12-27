@@ -20,7 +20,7 @@ FrameLedger gives you a list of real changes and a local page to decide on each 
 Requires Node.js 22 or newer.
 
 ```sh
-npm install --save-dev https://github.com/Zulaoh/frameledger/archive/refs/tags/v2.1.0.tar.gz
+npm install --save-dev https://github.com/Zulaoh/frameledger/archive/refs/tags/v2.2.0.tar.gz
 npx playwright test
 npx frameledger review
 ```
@@ -31,7 +31,27 @@ A baseline is only written when it can be identified with certainty: FrameLedger
 
 **Failed in CI?** Download the results and review them on your own computer, whatever system CI runs. The [Playwright guide](docs/PLAYWRIGHT.md) has the workflow file.
 
-Using another tool? Point it at two folders with matching file names:
+## On pull requests
+
+The GitHub Action writes the list of changes as a comment when screenshots fail, and updates that comment on every push. The enlarged images are HTML files in the job's artifacts.
+
+```yaml
+permissions:
+  contents: read
+  pull-requests: write
+
+steps:
+  # checkout, setup-node and the installation of your project go here
+  - run: npx playwright test
+  - uses: Zulaoh/frameledger@v2.2.0
+    if: ${{ !cancelled() }}
+```
+
+Nothing is sent to another service. See the [guide](docs/PLAYWRIGHT.md#comment-on-pull-requests) for matrix jobs, forks and options.
+
+## Other screenshot tools
+
+Point it at two folders with matching file names:
 
 ```sh
 npx frameledger review baseline/ current/
@@ -102,7 +122,8 @@ Median time for one 1280-pixel-wide pair, with a 64-row insertion and one edit, 
 | `align.mjs`, `compare.mjs` | The engine. Pure functions, shared by browser and CLI |
 | `app.mjs`, `stage.mjs`, `worker.mjs` | The studio: state, views, background comparison |
 | `cli.mjs`, `review.mjs`, `config.mjs`, `server.mjs` | Commands, baseline lookup, ignored areas, local server |
-| `report.mjs`, `history.mjs`, `samples.mjs` | HTML report, saved comparisons, sample screens |
+| `action.yml`, `action.mjs` | The GitHub Action |
+| `diff-files.mjs`, `report.mjs`, `history.mjs`, `samples.mjs` | PNG files, HTML report, saved comparisons, sample screens |
 
 There is no build step. The only runtime dependency is [pngjs](https://github.com/pngjs/pngjs), used by the CLI.
 
@@ -123,9 +144,9 @@ There is no build step. The only runtime dependency is [pngjs](https://github.co
 ```sh
 npm install
 npm start                              # studio at http://127.0.0.1:4173
-npm test                               # engine, CLI, server and report
-npx playwright install chromium
-npm run test:browser                   # studio plus a real Playwright project
+npm test                               # engine, CLI, server, report and action
+npx playwright install
+npm run test:browser                   # studio in Chromium, Firefox and WebKit, plus a real Playwright project
 npm run bench                          # time the engine
 npm run docs:media                     # record the images on this page
 ```

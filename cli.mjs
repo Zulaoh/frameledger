@@ -2,10 +2,9 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { basename, relative } from 'node:path';
 import { parseArgs } from 'node:util';
-import { PNG } from 'pngjs';
-import { compareImages, describeEntry, paintMarks, summarize } from './compare.mjs';
+import { describeEntry, summarize } from './compare.mjs';
 import { CONFIG, loadConfig, regionsFor } from './config.mjs';
-import { buildReport } from './report.mjs';
+import { diffBuffers, writeReport } from './diff-files.mjs';
 import { pairFolders, pairPlaywright } from './review.mjs';
 import { createApp } from './server.mjs';
 
@@ -29,11 +28,6 @@ Ignored areas can also live in frameledger.json. See docs/PLAYWRIGHT.md.`;
 
 class UsageError extends Error {}
 
-function diffBuffers(before, after, tolerance, ignore) {
-  const [a, b] = [before, after].map(bytes => PNG.sync.read(bytes));
-  return { b, result: compareImages(a, b, tolerance, ignore) };
-}
-
 /** Areas from the command line, plus those in frameledger.json for this baseline's path or file name. */
 async function ignoredAreas(baseline, options) {
   const typed = (options.ignore ?? []).map(value => value.split(',').map(part => (part.trim() ? Number(part) : NaN)));
@@ -41,14 +35,6 @@ async function ignoredAreas(baseline, options) {
   const names = new Set([relative(process.cwd(), baseline).replaceAll('\\', '/'), basename(baseline)]);
   const saved = [...names].flatMap(name => { const { own, shared } = regionsFor(config, name); return [...own, ...shared]; });
   return [...typed, ...new Map(saved.map(region => [String(region), region])).values()];
-}
-
-const dataUrl = bytes => 'data:image/png;base64,' + Buffer.from(bytes).toString('base64');
-
-async function writeReport(path, title, before, after, { b, result }) {
-  const marks = new PNG({ width: b.width, height: b.height });
-  marks.data.set(paintMarks(b, result));
-  await writeFile(path, buildReport({ title, result, before: dataUrl(before), after: dataUrl(after), marks: dataUrl(PNG.sync.write(marks)) }));
 }
 
 function printLedger(title, result) {

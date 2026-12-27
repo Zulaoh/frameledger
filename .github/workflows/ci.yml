@@ -31,13 +31,43 @@ jobs:
         with:
           node-version: 24
       - run: npm ci
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install --with-deps
       - run: npm run test:browser
+
+  # The action as other projects run it, on the runner and inside Playwright's container.
+  action:
+    if: github.event_name == 'push'
+    strategy:
+      matrix:
+        container: ['', 'mcr.microsoft.com/playwright:v1.66.1-noble']
+    runs-on: ubuntu-latest
+    container: ${{ matrix.container }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Leave a failed screenshot like Playwright does
+        run: |
+          mkdir -p project/shots project/test-results/checkout
+          cp examples/checkout-before.png project/shots/checkout.png
+          cp examples/checkout-before.png project/test-results/checkout/checkout-expected.png
+          cp examples/checkout-after.png project/test-results/checkout/checkout-actual.png
+      - id: review
+        uses: ./
+        with:
+          working-directory: project
+          name: frameledger-${{ matrix.container && 'container' || 'runner' }}
+      - name: Check the outputs
+        env:
+          FAILED: ${{ steps.review.outputs.failed }}
+          REPORT: ${{ steps.review.outputs.report-url }}
+        run: test "$FAILED" = 1 && test -n "$REPORT"
 
   # Record docs/ and examples/ from the app, then tag a release when package.json has a new version.
   publish:
     if: github.event_name == 'push'
-    needs: [test, browser]
+    needs: [test, browser, action]
     runs-on: ubuntu-latest
     permissions:
       contents: write

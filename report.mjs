@@ -1,6 +1,6 @@
 import { describeEntry, summarize } from './compare.mjs';
 
-const escapeHtml = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+export const escapeHtml = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 /** A single HTML file with the images embedded, so it can be attached or archived anywhere. */
 export function buildReport({ title, result, before, after, marks }) {

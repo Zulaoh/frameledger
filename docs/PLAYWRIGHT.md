@@ -40,6 +40,46 @@ Text looks slightly different on each operating system, so baselines are often r
 
 FrameLedger finds each baseline by comparing file contents, so `home-chromium-linux.png` is updated correctly from a Mac or a Windows computer.
 
+## Comment on pull requests
+
+```yaml
+name: Screenshots
+on: pull_request
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  screenshots:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npx playwright install --with-deps
+      - run: npx playwright test
+      - uses: Zulaoh/frameledger@v2.2.0
+        if: ${{ !cancelled() }}
+```
+
+`!cancelled()` runs the action after a failure and also after a pass, so an old comment is replaced once the screenshots are right. A pull request that never fails gets no comment. The action does not change the result of the job: Playwright decides that.
+
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `results` | `test-results` | Playwright's `outputDir`, relative to `working-directory` |
+| `working-directory` | `.` | Folder with the Playwright project and `frameledger.json` |
+| `tolerance` | `16` | Channel difference that still counts as equal, 0 to 255 |
+| `name` | `frameledger` | Name of the artifact and of the comment |
+
+- **Matrix jobs and shards** need a different `name` each, such as `frameledger-${{ matrix.shard }}`. Otherwise they replace each other's comment.
+- **Pull requests from forks** get a read-only token from GitHub, so no comment is possible. The same list is in the job summary.
+- The job needs Node.js 22 or newer.
+- The `failed` output holds the number of failed screenshots, and `report-url` the address of the reports.
+- Reports contain the screenshots. In a public repository, anyone signed in to GitHub can download them.
+
 ## Ignore areas that always change
 
 Dates, avatars and random content cause failures that nobody needs to read. In the review page, press <kbd>I</kbd> and drag over the area, or select an entry and choose **Always ignore this area**. The choice is written to `frameledger.json` in the folder where you started the command:

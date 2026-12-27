@@ -9,7 +9,7 @@ You need Node.js 22 or newer.
 ```sh
 npm install
 npm test
-npx playwright install chromium
+npx playwright install
 npm run test:browser
 ```
 

@@ -1,11 +1,12 @@
-// End-to-end check: the studio in a real browser, then a real Playwright failure reviewed and accepted.
+// End-to-end check: the studio in Chromium, Firefox and WebKit, then a real Playwright failure reviewed and accepted.
 // FRAMELEDGER_CHANNEL=msedge or chrome uses an installed browser instead of Playwright's Chromium.
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium } from '@playwright/test';
+import { AxeBuilder } from '@axe-core/playwright';
+import { chromium, firefox, webkit } from '@playwright/test';
 import { createApp } from '../server.mjs';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -21,7 +22,26 @@ context.setDefaultTimeout(10_000);
 const node = (args, cwd = root) => new Promise(done => execFile(process.execPath, args, { cwd }, (error, stdout, stderr) => done({ status: error ? error.code : 0, output: stdout + stderr })));
 let review;
 
-async function studio() {
+/** WCAG A and AA rules that a machine can check, in both themes. */
+async function accessible(page) {
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+    const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
+    assert.deepEqual(violations.map(v => `${colorScheme} ${v.id}: ${v.nodes.map(n => n.target).join(', ')}`), []);
+  }
+}
+
+async function studioIn(type) {
+  const other = await type.launch();
+  try {
+    const context = await other.newContext({ viewport: { width: 1280, height: 800 } });
+    context.setDefaultTimeout(15_000);
+    await studio(context);
+  } catch (error) { throw new Error(`${type.name()}: ${error.stack}`); }
+  finally { await other.close(); }
+}
+
+async function studio(context) {
   const page = await context.newPage();
   const problems = [];
   page.on('pageerror', error => problems.push(error.message));
@@ -30,6 +50,7 @@ async function studio() {
   const entries = page.locator('#entries button');
   await entries.nth(2).waitFor();
   assert.match(await entries.nth(0).innerText(), /64 rows added/);
+  await accessible(page);
 
   await page.keyboard.press('j');
   await page.getByText('48 rows removed').waitFor();
@@ -138,8 +159,10 @@ async function urlCommands() {
 }
 
 try {
-  await Promise.all([studio(), playwrightProject(), urlCommands()]);
-  console.log('Studio, Playwright review with accept and undo, and URL commands passed.');
+  await Promise.all([studio(context), playwrightProject(), urlCommands()]);
+  await studioIn(firefox);
+  await studioIn(webkit);
+  console.log('Studio in three browsers, accessibility, Playwright review with accept and undo, and URL commands passed.');
 } catch (error) {
   console.error(error); // Before the cleanup, which can fail while a sibling check still runs.
   process.exitCode = 1;

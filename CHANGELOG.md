@@ -2,6 +2,14 @@
 
 This project follows [semantic versioning](https://semver.org/).
 
+## 2.2.0
+
+### Added
+- A GitHub Action. It lists what changed in failed Playwright screenshots in one pull request comment, updates it on every push, and uploads an HTML report for each screenshot. Setup is in the [Playwright guide](https://github.com/Zulaoh/frameledger/blob/main/docs/PLAYWRIGHT.md#comment-on-pull-requests).
+- The studio is now tested in Firefox and WebKit as well as Chromium, with automated accessibility checks in both themes.
+
+Existing commands work as before.
+
 ## 2.1.0
 
 ### Added

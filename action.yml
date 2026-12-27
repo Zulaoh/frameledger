@@ -1,0 +1,64 @@
+name: FrameLedger screenshot review
+description: Lists what changed in failed Playwright screenshots, as a pull request comment and HTML reports.
+author: Zulaoh
+branding:
+  icon: layers
+  color: green
+
+inputs:
+  results:
+    description: Playwright's results folder, relative to working-directory.
+    default: test-results
+  working-directory:
+    description: Folder with the Playwright project and frameledger.json.
+    default: .
+  tolerance:
+    description: Channel difference that still counts as equal, 0 to 255.
+    default: '16'
+  name:
+    description: Name of the report artifact and of the comment. Give each job in a matrix its own.
+    default: frameledger
+
+outputs:
+  failed:
+    description: Number of failed screenshots. Empty when the results folder does not exist.
+    value: ${{ steps.compare.outputs.failed }}
+  report-url:
+    description: Address of the uploaded reports. Empty when nothing failed.
+    value: ${{ steps.upload.outputs.artifact-url }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install FrameLedger
+      shell: bash
+      run: npm ci --prefix "$GITHUB_ACTION_PATH" --omit=dev --ignore-scripts --no-audit --no-fund
+
+    - name: Compare the failed screenshots
+      id: compare
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        RESULTS: ${{ inputs.results }}
+        TOLERANCE: ${{ inputs.tolerance }}
+      run: node "$GITHUB_ACTION_PATH/action.mjs" compare
+
+    - name: Upload the reports
+      id: upload
+      if: steps.compare.outputs.failed != '' && steps.compare.outputs.failed != '0'
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ steps.compare.outputs.folder }}/reports
+        overwrite: true
+
+    - name: Update the pull request comment
+      if: steps.compare.outputs.failed != ''
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+        NAME: ${{ inputs.name }}
+        FAILED: ${{ steps.compare.outputs.failed }}
+        REPORT_URL: ${{ steps.upload.outputs.artifact-url }}
+        FOLDER: ${{ steps.compare.outputs.folder }}
+      run: node "$GITHUB_ACTION_PATH/action.mjs" comment
