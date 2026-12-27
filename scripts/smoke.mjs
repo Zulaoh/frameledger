@@ -1,35 +1,118 @@
-import { chromium } from 'playwright';
-import { createApp } from '../server.mjs';
-import { mkdtemp, readFile, unlink, rmdir } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+// End-to-end check: the studio in a real browser, then a real Playwright failure reviewed and accepted.
+// FRAMELEDGER_CHANNEL=msedge or chrome uses an installed browser instead of Playwright's Chromium.
 import assert from 'node:assert/strict';
-const run=promisify(execFile), dir=await mkdtemp(join(tmpdir(),'frameledger-'));
-const baseline=join(dir,'baseline.png'), report=join(dir,'report.html');
-const server=createApp();
-await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
-const url='http://127.0.0.1:'+server.address().port;
-let browser;
-try {
-  browser=await chromium.launch();
-  const page=await browser.newPage();
+import { execFile, spawn } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from '@playwright/test';
+import { createApp } from '../server.mjs';
+
+const root = dirname(dirname(fileURLToPath(import.meta.url)));
+const channel = process.env.FRAMELEDGER_CHANNEL;
+const cli = join(root, 'cli.mjs');
+const fixture = await mkdtemp(join(root, '.smoke-')); // Inside the repo so it resolves @playwright/test.
+const server = createApp();
+await new Promise(done => server.listen(0, '127.0.0.1', done));
+const url = `http://127.0.0.1:${server.address().port}`;
+const browser = await chromium.launch({ channel });
+const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+context.setDefaultTimeout(10_000);
+const node = (args, cwd = root) => new Promise(done => execFile(process.execPath, args, { cwd }, (error, stdout, stderr) => done({ status: error ? error.code : 0, output: stdout + stderr })));
+let review;
+
+async function studio() {
+  const page = await context.newPage();
+  const problems = [];
+  page.on('pageerror', error => problems.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') problems.push(message.text()); });
   await page.goto(url);
-  await page.getByText('Comparison ready',{exact:false}).waitFor();
-  await page.getByRole('button',{name:'Heatmap'}).click();
-  await page.getByRole('button',{name:'Save to history'}).click();
-  await page.getByRole('button',{name:'Open',exact:true}).waitFor();
-  const download=page.waitForEvent('download');
-  await page.getByRole('button',{name:'Download HTML report'}).click();
-  assert.equal((await download).suggestedFilename(),'frameledger-report.html');
-  await run(process.execPath,['cli.mjs','capture',url,baseline]);
-  await run(process.execPath,['cli.mjs','compare',url,baseline,report]);
-  assert.match(await readFile(report,'utf8'),/Difference heatmap/);
-  console.log('Browser history, HTML export and Playwright CLI passed.');
+  const entries = page.locator('#entries button');
+  await entries.nth(2).waitFor();
+  assert.match(await entries.nth(0).innerText(), /64 rows added/);
+
+  await page.keyboard.press('j');
+  await page.getByText('48 rows removed').waitFor();
+  await page.keyboard.press('a');
+  await page.locator('#stamp', { hasText: 'Accepted' }).waitFor();
+  await page.keyboard.press('k');
+  await page.getByText('64 rows added').waitFor();
+
+  await page.getByRole('button', { name: 'Wipe' }).click();
+  await page.getByRole('slider', { name: /divider/ }).press('ArrowRight');
+  await page.getByRole('button', { name: 'Marks' }).click();
+  await page.getByLabel('Follow moved rows').uncheck();
+  await entries.nth(2).click();
+  await page.locator('.spotlight').waitFor();
+
+  for (const name of ['HTML report', 'Marked image (PNG)']) {
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export' }).click();
+    await page.getByRole('button', { name }).click();
+    assert.match((await download).suggestedFilename(), /^checkout-/);
+  }
+  await page.getByRole('button', { name: 'Saved' }).click();
+  await page.getByRole('button', { name: 'Save this comparison' }).click();
+  await page.locator('#saved button').first().click();
+  await page.locator('#source', { hasText: 'Saved comparison' }).waitFor();
+  await page.getByText('64 rows added').waitFor();
+
+  await page.getByRole('button', { name: 'Open images' }).click();
+  await page.locator('#beforeFile').setInputFiles({ name: 'broken.png', mimeType: 'image/png', buffer: Buffer.from('not an image') });
+  await page.locator('#afterFile').setInputFiles({ name: 'broken.png', mimeType: 'image/png', buffer: Buffer.from('not an image') });
+  await page.getByRole('button', { name: 'Compare' }).click();
+  await page.getByText('broken.png is not a readable image').waitFor();
+
+  await page.setViewportSize({ width: 360, height: 740 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360, 'no sideways scrolling on a phone');
+  assert.deepEqual(problems, []);
+  await page.close();
+}
+
+async function playwrightProject() {
+  const html = extra => `data:text/html,${encodeURIComponent(`<body style="margin:0;font:16px sans-serif"><h1>Orders</h1>${extra}<p>First order</p><p>Second order</p><button>Pay</button>`)}`;
+  const writeSpec = extra => writeFile(join(fixture, 'orders.spec.js'), `import { test, expect } from '@playwright/test';
+test('orders', async ({ page }) => { await page.goto(${JSON.stringify(html(extra))}); await expect(page).toHaveScreenshot('orders.png', { fullPage: true }); });`);
+  const runTests = (...args) => node([join(root, 'node_modules/@playwright/test/cli.js'), 'test', ...args], fixture);
+  await writeFile(join(fixture, 'package.json'), '{"type":"module"}');
+  await writeFile(join(fixture, 'playwright.config.js'), `export default { reporter: 'line', use: { channel: ${JSON.stringify(channel)}, viewport: { width: 600, height: 300 } } };`);
+  await writeSpec('');
+  await runTests('--update-snapshots');
+  assert.equal((await runTests()).status, 0, 'the fresh baseline passes');
+  await writeSpec('<p style="background:gold;padding:20px">Shipping is delayed</p>');
+  assert.notEqual((await runTests()).status, 0, 'the changed page fails');
+
+  review = spawn(process.execPath, [cli, 'review'], { cwd: fixture });
+  const address = await new Promise((done, fail) => {
+    review.stdout.on('data', chunk => { const match = String(chunk).match(/http:\S+/); if (match) done(match[0]); });
+    review.on('exit', () => fail(new Error('review exited early')));
+  });
+  const page = await context.newPage();
+  await page.goto(address);
+  await page.getByText(/rows added/).waitFor();
+  await page.getByRole('button', { name: 'Accept and update baseline' }).click();
+  await page.getByText('Baseline file updated.').waitFor();
+  assert.equal((await runTests()).status, 0, 'Playwright passes with the accepted baseline');
+  await page.getByRole('button', { name: 'Undo decision' }).click();
+  await page.getByText('Baseline file updated.').waitFor({ state: 'hidden' });
+  assert.notEqual((await runTests()).status, 0, 'undo restores the old baseline');
+}
+
+async function urlCommands() {
+  const [baseline, report] = [join(fixture, 'baseline.png'), join(fixture, 'report.html')];
+  for (const args of [['capture', url, baseline], ['compare', url, baseline, report]]) {
+    const { status, output } = await node([cli, ...args]);
+    assert.equal(status, 0, output);
+  }
+  assert.match(await readFile(report, 'utf8'), /rows changed/);
+}
+
+try {
+  await Promise.all([studio(), playwrightProject(), urlCommands()]);
+  console.log('Studio, Playwright review with accept and undo, and URL commands passed.');
 } finally {
-  if(browser)await browser.close();
-  await new Promise(resolve=>server.close(resolve));
-  for(const file of [baseline,report])await unlink(file).catch(()=>{});
-  await rmdir(dir);
+  review?.kill();
+  await browser.close();
+  server.close();
+  await rm(fixture, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
