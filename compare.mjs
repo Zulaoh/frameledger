@@ -11,8 +11,21 @@ function checkImage({ width, height, data }) {
   }
 }
 
+/** Regions are [x, y, width, height] in the baseline. Returns a byte per baseline pixel, or null when nothing is ignored. */
+function ignoreMask({ width, height }, regions) {
+  if (!regions.length) return null;
+  const mask = new Uint8Array(width * height);
+  for (const region of regions) {
+    if (!isRegion(region)) throw new RangeError('An ignored region needs four whole numbers: x, y, width and height.');
+    const [x, y, w, h] = region;
+    for (let row = y; row < Math.min(height, y + h); row++) mask.fill(1, row * width + Math.min(width, x), row * width + Math.min(width, x + w));
+  }
+  return mask;
+}
+export const isRegion = r => Array.isArray(r) && r.length === 4 && r.every(Number.isInteger) && r[0] >= 0 && r[1] >= 0 && r[2] > 0 && r[3] > 0;
+
 /** Compare position by position, the way a plain pixel diff does. */
-function flatDiff(a, b, tolerance) {
+function flatDiff(a, b, tolerance, ignored) {
   const width = Math.min(a.width, b.width);
   const height = Math.min(a.height, b.height);
   const mask = new Uint8Array(b.width * b.height);
@@ -24,7 +37,7 @@ function flatDiff(a, b, tolerance) {
     let touched = a.width > b.width;
     for (let x = 0; x < b.width; x++) {
       const inside = x < width && y < height;
-      if (inside && !differs(a, x, y, b, x, y, tolerance)) continue;
+      if (inside && (ignored?.[y * a.width + x] || !differs(a, x, y, b, x, y, tolerance))) continue;
       mask[y * b.width + x] = 1;
       touched = true;
       if (inside) { if (x < left) left = x; if (x >= right) right = x + 1; }
@@ -112,7 +125,7 @@ function findRecolor(a, b, mask, region, shift) {
 }
 
 /** Changed pixels inside the kept runs, compared at their aligned position. */
-function alignedMask(a, b, runs, left, right, tolerance) {
+function alignedMask(a, b, runs, left, right, tolerance, ignored) {
   const mask = new Uint8Array(b.width * b.height);
   let changedRows = 0;
   for (const run of runs) {
@@ -120,7 +133,7 @@ function alignedMask(a, b, runs, left, right, tolerance) {
     for (let r = 0; r < run.n; r++) {
       let touched = false;
       for (let x = left; x < right; x++) {
-        if (differs(a, x, run.a + r, b, x, run.b + r, tolerance)) { mask[(run.b + r) * b.width + x] = 1; touched = true; }
+        if (!ignored?.[(run.a + r) * a.width + x] && differs(a, x, run.a + r, b, x, run.b + r, tolerance)) { mask[(run.b + r) * b.width + x] = 1; touched = true; }
       }
       if (touched) changedRows++;
     }
@@ -132,13 +145,15 @@ function alignedMask(a, b, runs, left, right, tolerance) {
  * @param {{width:number,height:number,data:ArrayLike<number>}} a Baseline.
  * @param {{width:number,height:number,data:ArrayLike<number>}} b Revision.
  * @param {number} tolerance Largest per-channel difference that still counts as equal, 0 to 255.
+ * @param {number[][]} ignore Regions [x, y, width, height] in the baseline. They follow their rows when those move.
  */
-export function compareImages(a, b, tolerance = 16) {
+export function compareImages(a, b, tolerance = 16, ignore = []) {
   checkImage(a);
   checkImage(b);
   if (!Number.isFinite(tolerance) || tolerance < 0 || tolerance > 255) throw new RangeError('Tolerance must be between 0 and 255.');
 
-  const flat = flatDiff(a, b, tolerance);
+  const ignored = ignoreMask(a, ignore);
+  const flat = flatDiff(a, b, tolerance, ignored);
   const sameWidth = a.width === b.width;
   // Columns that never differ (a fixed sidebar, page margins) must not vote on row alignment.
   const left = flat.right ? flat.left : 0;
@@ -160,7 +175,7 @@ export function compareImages(a, b, tolerance = 16) {
     return runs.some(other => other.type === (run.type === 'cut' ? 'add' : 'cut'));
   };
   const editedRows = () => runs.reduce((sum, run) => sum + (run.type === 'keep' || isEdge(run) ? 0 : run.n), 0);
-  let inner = alignedMask(a, b, runs, left, right, tolerance);
+  let inner = alignedMask(a, b, runs, left, right, tolerance, ignored);
   let changedRows = inner.changedRows + editedRows();
   // Alignment has to earn its place: if it barely explains anything, positions are the honest reading.
   // Blank rows inside a gap are left out, because the flat count cannot see them either.
@@ -168,7 +183,7 @@ export function compareImages(a, b, tolerance = 16) {
   const explained = () => runs.reduce((sum, run) => sum + (run.type === 'keep' || isEdge(run) ? 0 : visible(run)), inner.changedRows);
   if (a.height === b.height && runs.length > 1 && explained() > flat.changedRows * 0.85) {
     runs = positional;
-    inner = alignedMask(a, b, runs, left, right, tolerance);
+    inner = alignedMask(a, b, runs, left, right, tolerance, ignored);
     changedRows = inner.changedRows;
   }
 
@@ -194,6 +209,7 @@ export function compareImages(a, b, tolerance = 16) {
     before: { width: a.width, height: a.height },
     after: { width: b.width, height: b.height },
     tolerance,
+    ignore,
     changedRows,
     flatRows: flat.changedRows,
     tooTall,
@@ -218,7 +234,7 @@ export function describeEntry(e) {
 
 /** The headline: how much a reviewer has to look at, with and without alignment. */
 export function summarize(r) {
-  return `${r.changedRows} of ${r.after.height} rows changed; a position-by-position diff would flag ${r.flatRows}`;
+  return `${r.changedRows} of ${r.after.height} rows changed; a position-by-position diff would flag ${r.flatRows}${r.ignore?.length ? `; ${r.ignore.length} ignored area${r.ignore.length === 1 ? '' : 's'}` : ''}`;
 }
 
 /** Marked copy of the revision as RGBA: faded image, solid marks. `mask` picks the flat or aligned reading. */
@@ -244,7 +260,7 @@ export function paintMarks(b, result, flat = false) {
 /** Plain Markdown, ready for a pull request comment. */
 export function toMarkdown(name, result, verdict = '') {
   const title = `**${name}**${verdict ? ` (${verdict})` : ''}`;
-  if (result.identical) return `${title}: no differences.`;
+  if (result.identical) return `${title}: no differences${result.ignore?.length ? ' outside the ignored areas' : ''}.`;
   const lines = result.entries.map((e, i) => `| ${i + 1} | ${e.kind} | ${e.x}, ${e.at} | ${describeEntry(e)} |`);
   return [`${title}: ${summarize(result)}.`, '',
     '| No. | Kind | x, y | Detail |', '| ---: | --- | --- | --- |', ...lines].join('\n');

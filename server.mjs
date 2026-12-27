@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { extname, resolve } from 'node:path';
+import { loadConfig, regionsFor, saveRegions } from './config.mjs';
 import { acceptFrame, undoFrame } from './review.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
@@ -9,8 +10,14 @@ const files = new Set(['index.html', 'styles.css', 'favicon.svg', 'app.mjs', 'st
   'compare.mjs', 'align.mjs', 'report.mjs', 'history.mjs']);
 const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml' };
 
-/** Serves the studio. With `frames`, it also serves those screenshots and can write their baselines. */
-export function createApp(frames = null) {
+async function readJson(req) {
+  let body = '';
+  for await (const chunk of req) { body += chunk; if (body.length > 100_000) throw new Error('Too much data.'); }
+  return JSON.parse(body);
+}
+
+/** Serves the studio. With `frames`, it also serves those screenshots and can write their baselines and ignored areas. */
+export function createApp(frames = null, configPath = undefined) {
   return createServer(async (req, res) => {
     const send = (status, body = '', type = 'text/plain; charset=utf-8') => {
       res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
@@ -21,9 +28,10 @@ export function createApp(frames = null) {
     const path = new URL(req.url, 'http://localhost').pathname;
     try {
       if (path === '/api/review') {
-        return send(200, JSON.stringify(frames && frames.map(({ name, target, reason, original }) => ({ name, writable: Boolean(target), reason, accepted: Boolean(original) }))), 'application/json');
+        const config = frames ? await loadConfig(configPath) : {};
+        return send(200, JSON.stringify(frames && frames.map(({ name, target, reason, original }) => ({ name, writable: Boolean(target), reason, accepted: Boolean(original), ignore: regionsFor(config, name) }))), 'application/json');
       }
-      const [, id, action] = path.match(/^\/api\/frames\/(\d+)\/(before|after|accept|undo)$/) ?? [];
+      const [, id, action] = path.match(/^\/api\/frames\/(\d+)\/(before|after|accept|undo|ignore)$/) ?? [];
       if (action) {
         const frame = frames?.[id];
         if (!frame) return send(404, 'Unknown frame');
@@ -33,7 +41,10 @@ export function createApp(frames = null) {
         }
         // A custom header cannot be sent cross-origin without a preflight, which this server never grants.
         if (req.method !== 'POST' || req.headers['x-frameledger'] !== '1') return send(405);
-        try { await (action === 'accept' ? acceptFrame : undoFrame)(frame); } catch (error) { return send(409, error.message); }
+        try {
+          if (action === 'ignore') await saveRegions(frame.name, await readJson(req), configPath);
+          else await (action === 'accept' ? acceptFrame : undoFrame)(frame);
+        } catch (error) { return send(409, error.message); }
         return send(204);
       }
       if (!['GET', 'HEAD'].includes(req.method)) return send(405);
