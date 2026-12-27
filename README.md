@@ -20,7 +20,7 @@ FrameLedger gives you a list of real changes and a local page to decide on each 
 Requires Node.js 22 or newer.
 
 ```sh
-npm install --save-dev https://github.com/Zulaoh/frameledger/archive/refs/tags/v2.0.0.tar.gz
+npm install --save-dev https://github.com/Zulaoh/frameledger/archive/refs/tags/v2.1.0.tar.gz
 npx playwright test
 npx frameledger review
 ```
@@ -28,6 +28,8 @@ npx frameledger review
 Open the printed address. For each failed screenshot, press <kbd>A</kbd> to accept it and overwrite its baseline, or <kbd>R</kbd> to leave the baseline alone. **Undo decision** puts the old file back while the process is running.
 
 A baseline is only written when it can be identified with certainty: FrameLedger looks for the one project file whose bytes match the expected image. If several match, or the file changed since the run, it says so and writes nothing.
+
+**Failed in CI?** Download the results and review them on your own computer, whatever system CI runs. The [Playwright guide](docs/PLAYWRIGHT.md) has the workflow file.
 
 Using another tool? Point it at two folders with matching file names:
 
@@ -59,6 +61,8 @@ The exit code is 0 when the images match, 1 when they differ and 2 on errors. Ad
 - **Aligned** joins matching rows with ribbons, so you can see where each block went.
 - **Wipe** puts one image over the other with a draggable divider.
 - **Marks** paints the differences. Switch off *Follow moved rows* to see what a plain pixel diff would show.
+- **Every entry opens enlarged**, before and after, because a 9-pixel edit cannot be judged at page scale. <kbd>N</kbd> and <kbd>P</kbd> walk through them, and a strip beside the scrollbar maps the whole page.
+- **Ignored areas** hide dates and avatars. Drag over one, and it keeps following its rows when the page moves. They are saved in `frameledger.json`.
 - **Export** produces an HTML report, a marked PNG, or a Markdown table for a pull request.
 - **Saved** keeps comparisons in this browser.
 
@@ -77,16 +81,27 @@ It follows your system theme, works from the keyboard, and respects reduced moti
 
 1. Columns that never differ, such as a fixed sidebar, are set aside.
 2. Every remaining pixel row gets a hash and a 16-step color profile.
-3. A sequence alignment with affine gap costs (Gotoh) pairs the rows. One long gap is cheaper than many short ones, so an inserted block stays one entry.
-4. Paired rows are compared pixel by pixel, and nearby differences are grouped into regions.
+3. On tall pages, streaks of rows that occur once in each image split the problem into small ones (the idea behind patience diff).
+4. A sequence alignment with affine gap costs (Gotoh) pairs the remaining rows. One long gap is cheaper than many short ones, so an inserted block stays one entry.
+5. Paired rows are compared pixel by pixel, and nearby differences are grouped into regions.
 
 If alignment barely explains more than positions do, FrameLedger falls back to comparing by position.
+
+Median time for one 1280-pixel-wide pair, with a 64-row insertion and one edit, on a 2019 Core i3-9100F with Node.js 26. Run `npm run bench` for your own numbers.
+
+| Height | 2.0 | 2.1 |
+| ---: | ---: | ---: |
+| 1,000 px | 94 ms | 91 ms |
+| 3,000 px | 503 ms | 164 ms |
+| 7,000 px | 2,416 ms | 365 ms |
+| 12,000 px | not aligned | 644 ms |
+| 15,000 px | not aligned | 772 ms |
 
 | File | Role |
 | --- | --- |
 | `align.mjs`, `compare.mjs` | The engine. Pure functions, shared by browser and CLI |
 | `app.mjs`, `stage.mjs`, `worker.mjs` | The studio: state, views, background comparison |
-| `cli.mjs`, `review.mjs`, `server.mjs` | Commands, baseline lookup, local server |
+| `cli.mjs`, `review.mjs`, `config.mjs`, `server.mjs` | Commands, baseline lookup, ignored areas, local server |
 | `report.mjs`, `history.mjs`, `samples.mjs` | HTML report, saved comparisons, sample screens |
 
 There is no build step. The only runtime dependency is [pngjs](https://github.com/pngjs/pngjs), used by the CLI.
@@ -95,7 +110,8 @@ There is no build step. The only runtime dependency is [pngjs](https://github.co
 
 - Only vertical movement is detected. A block that moves sideways shows up as edited.
 - The CLI reads PNG. The studio also reads JPEG and WebP, up to 20 million pixels.
-- Very tall pages with many changes can take a few seconds. Past roughly 7,000 differing rows, comparison falls back to positions and says so.
+- When more than about 7,000 rows in a stretch have nothing in common, comparison falls back to positions and says so.
+- Browsers round fractional heights, so a long page can show one-row shifts between blocks. They are listed as they are.
 - Text rendered on different operating systems differs in antialiasing. Raise the tolerance, or capture baselines on the machine that runs the tests.
 
 ## Related tools
@@ -110,8 +126,11 @@ npm start                              # studio at http://127.0.0.1:4173
 npm test                               # engine, CLI, server and report
 npx playwright install chromium
 npm run test:browser                   # studio plus a real Playwright project
+npm run bench                          # time the engine
 npm run docs:media                     # record the images on this page
 ```
+
+Something looks wrong or is missing? [Open an issue](https://github.com/Zulaoh/frameledger/issues/new/choose). A pair of screenshots that FrameLedger describes badly is the most useful report.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md), [ROADMAP.md](ROADMAP.md) and [CHANGELOG.md](CHANGELOG.md). Design references are listed in [docs/REFERENCES.md](docs/REFERENCES.md).
 

@@ -2,6 +2,25 @@
 
 This project follows [semantic versioning](https://semver.org/).
 
+## 2.1.0
+
+### Added
+- Ignored areas. Drag over a date or an avatar in the studio, or use `--ignore x,y,w,h`. `review` saves them in `frameledger.json`, and they follow their rows when the page moves.
+- Next and previous difference, with <kbd>N</kbd> and <kbd>P</kbd>.
+- Each entry opens an enlarged before and after.
+- A strip beside the scrollbar shows where the differences are on the whole page.
+- A [Playwright guide](https://github.com/Zulaoh/frameledger/blob/main/docs/PLAYWRIGHT.md), including how to review CI failures on another operating system.
+- `npm run bench` times the engine.
+
+### Changed
+- Tall pages are split at rows that occur once in each image. A 7,000-pixel pair takes 365 ms instead of 2,416 ms on the test machine, and pages of 12,000 pixels and more are now aligned.
+- `--json` includes the ignored areas.
+
+### Fixed
+- The browser test prints the first failure instead of a cleanup error.
+
+Saved comparisons and existing commands work as before.
+
 ## 2.0.0
 
 ### Added

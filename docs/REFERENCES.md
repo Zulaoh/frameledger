@@ -1,6 +1,6 @@
 # References
 
-Pages read while planning version 2, and what each one changed. No assets or code were copied from them.
+Pages read while planning versions 2.0 and 2.1, and what each one changed. No assets or code were copied from them.
 
 | Source | What it informed |
 | --- | --- |
@@ -12,4 +12,6 @@ Pages read while planning version 2, and what each one changed. No assets or cod
 | [Kaleidoscope](https://kaleidoscope.app) | Offering several ways to look at one pair |
 | [Vercel interface guidelines](https://vercel.com/design/guidelines) | Keyboard access and visible focus everywhere |
 | [Raycast](https://raycast.com) | Single-key actions for repeated decisions |
+| [Git: patience diff](https://git-scm.com/docs/diff-options) | Splitting tall pages at rows that occur once in each image |
+| [Playwright: `mask`](https://playwright.dev/docs/api/class-pageassertions) | Keeping ignored areas separate from what makes a test pass |
 | [MDN: prefers-reduced-motion](https://developer.mozilla.org/en-US/docs/Web/CSS/@media/prefers-reduced-motion) | Removing motion on request |
