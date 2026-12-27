@@ -22,6 +22,7 @@
 </aside>
 <section class="viewer">
 <div class="viewer-head"><div><div class="eyebrow">03 / INSPECT</div><h2>Comparison canvas</h2></div><button id="export" class="primary">Export PNG ↓</button></div>
+<div class="actions"><button id="report">Download HTML report</button><button id="save">Save to history</button></div>
 <div class="tabs" role="group" aria-label="Comparison mode"><button data-mode="split" aria-pressed="true">Split</button><button data-mode="side" aria-pressed="false">Side by side</button><button data-mode="heat" aria-pressed="false">Heatmap</button></div>
 <div class="stage"><canvas id="canvas" aria-label="Image comparison preview"></canvas></div>
 <div id="splitControl"><label for="split">Divider <output id="splitValue">50%</output></label><input id="split" type="range" min="0" max="100" value="50"></div>
@@ -29,6 +30,7 @@
 <div class="stats"><div><small>Changed pixels</small><strong id="percent">—</strong></div><div><small>Pixel count</small><strong id="count">—</strong></div><div><small>Dimensions</small><strong id="dimensions">—</strong></div></div>
 </section>
 </section>
+<section class="history"><div class="eyebrow">LOCAL SESSIONS</div><h2>Version history</h2><p>Saved in this browser on this device.</p><div id="historyList"></div></section>
 <footer>FrameLedger · Open-source visual comparison · Images stay in your browser.</footer>
 </main><script type="module" src="./app.mjs"></script>
 </body></html>

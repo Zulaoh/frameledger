@@ -15,3 +15,7 @@ canvas{display:block;width:100%;height:auto;border-radius:7px;box-shadow:0 6px 1
 footer{font-size:12px;margin-top:22px}button{transition:background .15s,transform .15s}button:hover{transform:translateY(-1px)}
 @media(max-width:760px){main{padding:24px 14px}.workspace{grid-template-columns:1fr}aside{border-right:0;border-bottom:1px solid var(--line)}.intro{align-items:flex-start;flex-direction:column}.viewer,aside{padding:15px}.stats{gap:5px}.stats div{padding:8px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;transform:none!important}}
+.actions,.history-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:12px 0}
+.actions button,.history-row button{font-size:12px}
+.history{margin-top:20px;padding:20px;border:1px solid var(--line);background:var(--panel);border-radius:16px}
+.history p{color:var(--muted)}.history-row{justify-content:space-between;border-top:1px solid var(--line);padding-top:10px}

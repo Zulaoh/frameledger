@@ -1,4 +1,6 @@
 import { comparePixels } from './compare.mjs';
+import { buildReport } from './report.mjs';
+import { historyAction } from './history.mjs';
 const $ = id=>document.getElementById(id);
 const canvas=$('canvas'), ctx=canvas.getContext('2d');
 let pair=[], mode='split', result=null;
@@ -37,14 +39,14 @@ function recompute() {
   if(a.width!==b.width || a.height!==b.height) {
     $('status').textContent='Images must have identical dimensions. Choose another image.';
     $('percent').textContent=$('count').textContent=$('dimensions').textContent='—';
-    canvas.width=1;canvas.height=1;$('export').disabled=true;return;
+    canvas.width=1;canvas.height=1;['export','report','save'].forEach(id=>$(id).disabled=true);return;
   }
   result=comparePixels(pixels(a),pixels(b),Number($('threshold').value));
   $('percent').textContent=result.percent.toFixed(2)+'%';
   $('count').textContent=result.changed.toLocaleString();
   $('dimensions').textContent=a.width+' × '+a.height;
   $('status').textContent='Comparison ready · threshold '+$('threshold').value;
-  $('export').disabled=false; draw();
+  ['export','report','save'].forEach(id=>$(id).disabled=false); draw();
 }
 function draw() {
   if(!result)return;
@@ -115,3 +117,58 @@ $('export').onclick=()=>{
   },'image/png');
 };
 restore();
+function imageData(c) {return c.toDataURL('image/png');}
+function download(content,type,name) {
+  const url=URL.createObjectURL(new Blob([content],{type}));
+  const a=document.createElement('a');a.href=url;a.download=name;a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+function heatImage() {
+  const c=surface(pair[0].width,pair[0].height);
+  const g=c.getContext('2d');g.drawImage(pair[1],0,0);
+  const overlay=surface(c.width,c.height);
+  overlay.getContext('2d').putImageData(new ImageData(result.heatmap,c.width,c.height),0,0);
+  g.drawImage(overlay,0,0);return imageData(c);
+}
+$('report').onclick=()=>{
+  if(!result)return;
+  try {
+    const html=buildReport({before:imageData(pair[0]),after:imageData(pair[1]),heatmap:heatImage(),
+      percent:result.percent,changed:result.changed,width:pair[0].width,height:pair[0].height,threshold:$('threshold').value});
+    download(html,'text/html','frameledger-report.html');
+  } catch {$('status').textContent='Unable to create report.';}
+};
+async function fromData(src) {
+  const img=new Image();img.src=src;await img.decode();
+  const c=surface(img.width,img.height);c.getContext('2d').drawImage(img,0,0);return c;
+}
+async function renderHistory() {
+  const entries=await historyAction('list');
+  const list=$('historyList');list.replaceChildren();
+  if(!entries.length) {list.textContent='No saved comparisons yet.';return;}
+  for(const entry of entries) {
+    const row=document.createElement('div');row.className='history-row';
+    const label=document.createElement('span');label.textContent=new Date(entry.id).toLocaleString()+' · '+entry.percent.toFixed(2)+'%';
+    const open=document.createElement('button');open.textContent='Open';
+    open.onclick=async()=>{
+      try {
+        const images=await Promise.all([fromData(entry.before),fromData(entry.after)]);
+        revisions[0]++;revisions[1]++;pair=images;
+        $('nameA').textContent='Saved baseline';$('nameB').textContent='Saved revision';
+        $('threshold').value=entry.threshold;$('thresholdValue').value=entry.threshold;recompute();
+      } catch {$('status').textContent='Unable to open saved session.';}
+    };
+    const remove=document.createElement('button');remove.textContent='Remove';
+    remove.onclick=async()=>{try {await historyAction('delete',entry.id);await renderHistory();} catch {$('status').textContent='Unable to remove session.';}};
+    row.append(label,open,remove);list.append(row);
+  }
+}
+$('save').onclick=async()=>{
+  if(!result)return;
+  try {
+    await historyAction('save',{id:Date.now(),before:imageData(pair[0]),after:imageData(pair[1]),
+      threshold:Number($('threshold').value),percent:result.percent});
+    await renderHistory();$('status').textContent='Comparison saved locally.';
+  } catch {$('status').textContent='Unable to save. Browser storage may be full.';}
+};
+renderHistory().catch(()=>{$('historyList').textContent='Local history is unavailable in this browser.';});
