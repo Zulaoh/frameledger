@@ -1,6 +1,6 @@
 {
   "name": "frameledger",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "type": "module",
   "description": "Review screenshot changes like a text diff: see what was added, removed, moved or recolored, then accept baselines one by one.",
   "keywords": ["visual-regression", "screenshot-testing", "image-diff", "playwright", "visual-testing", "cli", "screenshot-comparison", "developer-tools"],

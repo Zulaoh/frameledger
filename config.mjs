@@ -25,6 +25,8 @@ export function regionsFor(config, name) {
   return { own, shared };
 }
 
+export const allRegions = config => name => { const { own, shared } = regionsFor(config, name); return [...own, ...shared]; };
+
 /** Replace the regions of one screenshot and keep everything else in the file. */
 export async function saveRegions(name, regions, path = CONFIG) {
   if (!Array.isArray(regions) || !regions.every(isRegion)) throw new Error('Invalid regions.');

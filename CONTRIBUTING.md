@@ -20,6 +20,7 @@ npm run test:browser
 - Engine changes in `align.mjs` or `compare.mjs` need a test in `test/compare.test.mjs`. The `page()` helper there builds synthetic screenshots in one line.
 - If a change touches `align.mjs`, compare `npm run bench` before and after, and mention the numbers.
 - Code that writes files belongs in `review.mjs` or `config.mjs`. It must never overwrite a baseline it cannot identify with certainty.
+- `viewer.mjs`, `stage.mjs` and the engine also run inside the exported report, where they share one scope. Two of them cannot declare the same top-level name; a test checks this.
 - Interface changes should work from the keyboard, in both themes and at 360 px wide.
 - Please open an issue before adding a dependency.
 

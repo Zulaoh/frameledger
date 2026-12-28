@@ -14,6 +14,10 @@ If your config sets another `outputDir`, name it: `npx frameledger review path/t
 
 Run the review before the next test run. Playwright clears the results folder each time.
 
+The first run of a new test has no baseline: Playwright writes one and fails the test. That screenshot is listed as **new**, so you can look at it before you commit it.
+
+[`examples/playwright`](../examples/playwright) is a small project to try this on.
+
 ## Screenshots that failed in CI
 
 Text looks slightly different on each operating system, so baselines are often recorded on the CI machine. You can still review them on a laptop, because accepting copies the image CI took.
@@ -40,6 +44,15 @@ Text looks slightly different on each operating system, so baselines are often r
 
 FrameLedger finds each baseline by comparing file contents, so `home-chromium-linux.png` is updated correctly from a Mac or a Windows computer.
 
+## Show it to someone else
+
+```sh
+npx frameledger report                       # frameledger-report.html
+npx frameledger report --out checkout.html   # or a name of your own
+```
+
+The report is one HTML file with the screenshots and the viewer inside. It opens without a server and makes no requests. Add `#` and the name of a screenshot to its address to open it there. It contains the full images, so share it as you would share the screenshots.
+
 ## Comment on pull requests
 
 ```yaml
@@ -61,7 +74,7 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps
       - run: npx playwright test
-      - uses: Zulaoh/frameledger@v2.2.0
+      - uses: Zulaoh/frameledger@v2.3.0
         if: ${{ !cancelled() }}
 ```
 
@@ -70,15 +83,17 @@ jobs:
 | Input | Default | Meaning |
 | --- | --- | --- |
 | `results` | `test-results` | Playwright's `outputDir`, relative to `working-directory` |
-| `working-directory` | `.` | Folder with the Playwright project and `frameledger.json` |
+| `working-directory` | `.` | Folder with the `package.json` of the Playwright project, and `frameledger.json` |
 | `tolerance` | `16` | Channel difference that still counts as equal, 0 to 255 |
-| `name` | `frameledger` | Name of the artifact and of the comment |
+| `name` | `frameledger` | Name of the report file and of the comment |
 
+- **"test-results does not exist"** means `working-directory` is not where Playwright wrote its results. By default that is next to the nearest `package.json`, even when `playwright.config` is in a subfolder.
 - **Matrix jobs and shards** need a different `name` each, such as `frameledger-${{ matrix.shard }}`. Otherwise they replace each other's comment.
 - **Pull requests from forks** get a read-only token from GitHub, so no comment is possible. The same list is in the job summary.
 - The job needs Node.js 22 or newer.
-- The `failed` output holds the number of failed screenshots, and `report-url` the address of the reports.
-- Reports contain the screenshots. In a public repository, anyone signed in to GitHub can download them.
+- The `failed` output holds the number of failed screenshots, and `report-url` the address of the report.
+- The report is uploaded without a zip file, so GitHub opens it in the browser. You must be signed in.
+- It contains the screenshots. In a public repository, anyone signed in to GitHub can open it.
 
 ## Ignore areas that always change
 

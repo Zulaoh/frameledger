@@ -1,22 +1,17 @@
-import { describeEntry, summarize, toMarkdown } from './compare.mjs';
+// The studio: comparing in the background, decisions, ignored areas, opening and exporting. viewer.mjs draws.
+import { toMarkdown } from './compare.mjs';
 import { historyAction } from './history.mjs';
-import { buildReport } from './report.mjs';
+import { buildReport, loadParts } from './report.mjs';
 import { samples } from './samples.mjs';
-import { cropPair, markedCanvas, views } from './stage.mjs';
+import { markedCanvas } from './stage.mjs';
+import { $, hooks, keysFree, linkedIndex, renderEntries, renderFrames, renderStage, showMessage, state } from './viewer.mjs';
 
-const $ = id => document.getElementById(id);
 const MAX_PIXELS = 20_000_000;
 const MAX_BYTES = 40 * 1024 * 1024;
-const SIGNS = { added: '+', removed: '−', moved: '↕', changed: '≠', resized: '↔' };
 
-let frames = [];
-let index = 0;
-let pair = null; // { before, after, result } for the frame on screen
-let view = 'aligned';
-let stageView = null;
 let onDisk = false; // true when the CLI serves this page and can write baselines
 let ticket = 0;
-let selected = -1; // ledger entry in focus
+const current = () => state.frames[state.index];
 
 /* Loading and comparing */
 
@@ -54,152 +49,44 @@ async function toCanvas(blob, name = 'This file') {
 }
 
 async function show(next, { keepView = false } = {}) {
-  index = next;
-  selected = -1;
-  const frame = frames[index];
+  Object.assign(state, { index: next, selected: -1 });
+  const frame = current();
   const mine = ++ticket;
   const scroll = keepView ? $('stage').scrollTop : 0;
   $('desk').setAttribute('aria-busy', 'true');
-  $('status').textContent = 'Aligning rows…';
+  $('status').textContent = frame.status ? 'Loading…' : 'Aligning rows…';
   renderFrames();
   renderVerdict();
   try {
-    const [before, after] = keepView && pair ? [pair.before, pair.after] : await frame.load();
-    const result = await compare(before, after, mine, areas(frame));
+    const [before, after] = keepView && state.pair ? [state.pair.before, state.pair.after] : await frame.load();
+    const ignore = areas(frame);
+    const result = frame.status ? { status: frame.status, entries: [], ignore } : await compare(before, after, mine, ignore);
     if (mine !== ticket) return;
-    pair = { before, after, result };
+    state.pair = { before, after, result };
     frame.result = result;
     renderEntries();
+    renderIgnored();
     renderStage();
     $('stage').scrollTop = scroll;
     $('status').textContent = result.tooTall ? 'Too much changed at once to align, so rows are compared by position.' : '';
   } catch (error) {
     if (mine !== ticket) return;
-    pair = null;
-    $('entries').replaceChildren();
-    $('summary').textContent = '';
-    renderStepper();
-    $('overview').hidden = true;
-    $('stage').replaceChildren(Object.assign(document.createElement('p'), { className: 'empty', textContent: `${error.message} Choose another pair with Open images.` }));
+    showMessage(`${error.message} Choose another pair with Open images.`);
     $('status').textContent = '';
   }
   $('desk').removeAttribute('aria-busy');
   renderVerdict();
 }
+hooks.show = show;
 
-function openFrames(list, source) {
-  frames = list;
+function openFrames(list, source, linkable = false) {
+  // An address that names a screenshot from your disk would open the samples for anyone else.
+  if (!linkable) history.replaceState(null, '', location.pathname);
+  Object.assign(state, { frames: list, linkable });
   $('source').textContent = source;
-  return show(0);
+  $('reportAll').hidden = list.length < 2;
+  return show(linkable ? linkedIndex() : 0);
 }
-
-/* Rendering */
-
-function renderFrames() {
-  $('frameCount').textContent = `${frames.filter(f => f.verdict).length} of ${frames.length} decided`;
-  $('frames').replaceChildren(...frames.map((frame, i) => {
-    const button = document.createElement('button');
-    button.type = 'button';
-    const name = Object.assign(document.createElement('span'), { className: 'name', textContent: frame.name, title: frame.name });
-    button.append(name, Object.assign(document.createElement('span'), { className: `mark ${frame.verdict ?? ''}`, textContent: frame.verdict ?? '' }));
-    if (i === index) button.setAttribute('aria-current', 'true');
-    button.onclick = () => show(i);
-    const item = document.createElement('li');
-    item.append(button);
-    return item;
-  }));
-  const row = $('frames').children[index];
-  $('frames').scrollTop = row.offsetTop - $('frames').offsetTop - $('frames').clientHeight / 2;
-}
-
-function renderEntries() {
-  const { result } = pair;
-  renderStepper();
-  renderIgnored();
-  $('summary').replaceChildren();
-  if (result.identical) { $('summary').textContent = result.ignore.length ? 'No differences outside the ignored areas.' : 'No differences at this tolerance.'; $('entries').replaceChildren(); return; }
-  const strong = Object.assign(document.createElement('strong'), { textContent: result.changedRows.toLocaleString('en') });
-  $('summary').append(strong, ` of ${result.after.height.toLocaleString('en')} rows changed. By position, ${result.flatRows.toLocaleString('en')} would be flagged.`);
-  $('entries').replaceChildren(...result.entries.map((e, i) => {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = e.kind;
-    const cell = (className, text) => Object.assign(document.createElement('span'), { className, textContent: text });
-    const sign = cell('sign', SIGNS[e.kind] ?? '');
-    sign.setAttribute('aria-hidden', 'true');
-    if (e.kind === 'recolored') sign.append(...[e.from, e.to].map(color => { const swatch = document.createElement('i'); swatch.style.background = color; return swatch; }));
-    button.append(cell('no', i + 1), sign, cell('what', describeEntry(e)), cell('where', `y ${e.at}`));
-    button.onclick = () => pick(i);
-    const item = document.createElement('li');
-    item.append(button);
-    return item;
-  }));
-}
-
-function pick(i) {
-  selected = i;
-  $('entries').querySelector('.detail')?.remove();
-  [...$('entries').children].forEach((item, n) => {
-    const button = item.firstChild;
-    if (n !== i) return button.removeAttribute('aria-current');
-    button.setAttribute('aria-current', 'true');
-    const detail = entryDetail(pair.result.entries[i]);
-    if (detail) item.append(detail);
-    const list = $('entries');
-    if (list.scrollHeight > list.clientHeight) list.scrollTop = item.offsetTop - list.offsetTop - 40;
-  });
-  renderStepper();
-  stageView.reveal(i);
-}
-
-/** Enlarged before and after of one entry: a 9 px edit cannot be judged at page scale. */
-function entryDetail(entry) {
-  const crops = cropPair(pair.before, pair.after, entry);
-  if (!crops) return null;
-  const detail = Object.assign(document.createElement('div'), { className: 'detail' });
-  detail.append(...crops);
-  if (['changed', 'recolored'].includes(entry.kind)) {
-    const button = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Always ignore this area' });
-    button.onclick = () => ignoreArea([entry.x, entry.ay, entry.w, entry.ah]);
-    detail.append(button);
-  }
-  return detail;
-}
-
-function renderStepper() {
-  const total = pair?.result.entries.length ?? 0;
-  $('entryCount').value = selected < 0 ? `${total} difference${total === 1 ? '' : 's'}` : `${selected + 1} of ${total}`;
-  $('previousEntry').disabled = selected <= 0;
-  $('nextEntry').disabled = selected >= total - 1;
-}
-function step(by) {
-  const next = selected < 0 && by > 0 ? 0 : selected + by;
-  if (pair?.result.entries[next]) pick(next);
-}
-$('previousEntry').onclick = () => step(-1);
-$('nextEntry').onclick = () => step(1);
-
-/** A map of the whole page beside the scrollbar. The ledger already lists the same entries for the keyboard. */
-function renderOverview() {
-  const [strip, stage] = [$('overview'), $('stage')];
-  const total = stage.scrollHeight;
-  strip.hidden = !stageView || !pair.result.entries.length || total <= stage.clientHeight + 1;
-  if (strip.hidden) return;
-  const marks = pair.result.entries.map((e, i) => ({ e, i })).filter(({ e }) => !['moved', 'resized'].includes(e.kind)).map(({ e, i }) => {
-    const mark = Object.assign(document.createElement('b'), { className: e.kind, title: describeEntry(e) });
-    const { top, height } = stageView.locate(i);
-    mark.style.top = `${(100 * top) / total}%`;
-    mark.style.height = `${(100 * height) / total}%`;
-    mark.onclick = () => pick(i);
-    return mark;
-  });
-  strip.firstElementChild.style.height = `${(100 * stage.clientHeight) / total}%`;
-  strip.replaceChildren(strip.firstElementChild, ...marks);
-  moveOverview();
-}
-const moveOverview = () => { const [strip, stage] = [$('overview'), $('stage')]; strip.firstElementChild.style.translate = `0 ${(strip.clientHeight * stage.scrollTop) / stage.scrollHeight}px`; };
-$('stage').addEventListener('scroll', moveOverview, { passive: true });
-new ResizeObserver(() => { if (pair && stageView) renderOverview(); }).observe($('stage'));
 
 /* Ignored areas: [x, y, width, height] in the baseline. The CLI keeps them in frameledger.json, this page in local storage. */
 
@@ -211,7 +98,7 @@ function areas(frame) {
 }
 
 async function setAreas(own) {
-  const frame = frames[index];
+  const frame = current();
   if (onDisk) {
     const response = await fetch(`/api/frames/${frame.id}/ignore`, { method: 'POST', headers: { 'x-frameledger': '1' }, body: JSON.stringify(own) }).catch(() => null);
     if (!response?.ok) { $('status').textContent = response ? await response.text() : 'The FrameLedger process is not running, so nothing was written.'; return; }
@@ -221,12 +108,18 @@ async function setAreas(own) {
     try { localStorage.setItem(IGNORE_KEY, JSON.stringify(all)); } catch { /* The areas last until the page closes. */ }
   }
   frame.ignore.own = own;
-  await show(index, { keepView: true });
+  await show(state.index, { keepView: true });
 }
-const ignoreArea = region => setAreas([...frames[index].ignore.own, region]);
+const ignoreArea = region => setAreas([...current().ignore.own, region]);
+hooks.detail = entry => {
+  if (!['changed', 'recolored'].includes(entry.kind)) return [];
+  const button = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Always ignore this area' });
+  button.onclick = () => ignoreArea([entry.x, entry.ay, entry.w, entry.ah]);
+  return [button];
+};
 
 function renderIgnored() {
-  const { own, shared } = frames[index].ignore;
+  const { own, shared } = current().ignore;
   $('ignoredPanel').hidden = !own.length && !shared.length;
   $('ignored').replaceChildren(...[...own, ...shared].map((region, i) => {
     const [x, y, w, h] = region;
@@ -243,49 +136,51 @@ function renderIgnored() {
 }
 
 function setDrawing(on) {
-  if (on && view !== 'aligned') { view = 'aligned'; renderStage(); }
+  if (on && state.view !== 'aligned') { state.view = 'aligned'; renderStage({ moving: true }); }
   $('stage').classList.toggle('drawing', on);
   $('ignore').setAttribute('aria-pressed', String(on));
   $('status').textContent = on ? 'Drag over an area on either image. Escape cancels.' : '';
 }
-$('ignore').onclick = () => { if (pair) setDrawing(!$('stage').classList.contains('drawing')); };
+hooks.viewChanged = () => setDrawing(false);
+$('ignore').onclick = () => { if (state.pair) setDrawing(!$('stage').classList.contains('drawing')); };
 function drawn(region) {
   setDrawing(false);
   if (region) ignoreArea(region);
   else $('status').textContent = 'New rows have no baseline yet, so there is nothing to ignore there.';
 }
+hooks.stageProps = { onDraw: drawn };
 
-function renderStage() {
-  for (const button of document.querySelectorAll('[data-view]')) button.setAttribute('aria-pressed', String(button.dataset.view === view));
-  $('followControl').hidden = view !== 'marks';
-  if (!pair) return;
-  for (const canvas of [pair.before, pair.after]) canvas.removeAttribute('style');
-  stageView = views[view]($('stage'), { ...pair, onPick: pick, onDraw: drawn, follow: $('follow').checked });
-  if (selected >= 0) stageView.reveal(selected);
-  renderOverview();
-}
+const nextUndecided = () => { const { frames, index } = state; const later = frames.findIndex((f, i) => i > index && !f.verdict); return later >= 0 ? later : frames.findIndex(f => !f.verdict); };
 
 function renderVerdict() {
-  const frame = frames[index];
-  const { verdict } = frame;
-  $('accept').textContent = onDisk ? 'Accept and update baseline' : 'Accept';
+  const frame = current();
+  const { verdict, status } = frame;
+  const { frames } = state;
+  const pair = !$('desk').hasAttribute('aria-busy') && state.pair; // Nobody decides on an image that is not on screen yet.
+  $('ignore').disabled = !pair || Boolean(status);
+  $('accept').textContent = !onDisk ? 'Accept' : { new: 'Accept as baseline', removed: 'Accept and delete baseline' }[status] ?? 'Accept and update baseline';
   $('accept').disabled = !pair || frame.busy || (onDisk && !frame.writable);
   $('reject').disabled = !pair || frame.busy;
   $('accept').hidden = $('reject').hidden = Boolean(verdict);
   $('undo').hidden = !verdict;
+  const open = nextUndecided() >= 0;
+  $('next').hidden = !verdict || !open;
   $('stamp').hidden = !verdict;
   $('stamp').className = `stamp ${verdict ?? ''}`;
   $('stamp').textContent = { accepted: 'Accepted', rejected: 'Rejected' }[verdict] ?? '';
+  const count = kind => frames.filter(f => f.verdict === kind).length;
+  const done = verdict && !open && frames.length > 1 ? ` All ${frames.length} decided: ${count('accepted')} accepted, ${count('rejected')} rejected.` : '';
+  const saved = { new: 'Baseline file created.', removed: 'Baseline file deleted.' }[status] ?? 'Baseline file updated.';
   $('decision').textContent = verdict
-    ? (onDisk && verdict === 'accepted' ? 'Baseline file updated.' : verdict === 'accepted' ? 'Change accepted.' : 'Change rejected. The baseline stays as it was.')
+    ? (onDisk && verdict === 'accepted' ? saved : verdict === 'accepted' ? 'Change accepted.' : 'Change rejected. The baseline stays as it was.') + done
     : onDisk ? (frame.writable ? '' : `Cannot update this baseline: ${frame.reason}.`)
-      : 'Decisions made here go into the Markdown summary. The CLI can also update baseline files.';
+      : 'Decisions made here go into the reports. The CLI can also update baseline files.';
 }
 
 /* Decisions */
 
 async function decide(verdict) {
-  const frame = frames[index];
+  const frame = current();
   const button = verdict ? $(verdict === 'accepted' ? 'accept' : 'reject') : $('undo');
   if (button.disabled || button.hidden) return;
   if (onDisk && (verdict === 'accepted' || frame.verdict === 'accepted')) {
@@ -303,42 +198,23 @@ async function decide(verdict) {
   frame.verdict = verdict;
   renderFrames();
   renderVerdict();
-  (verdict ? $('undo') : $('accept')).focus({ preventScroll: true });
+  (!verdict ? $('accept') : $('next').hidden ? $('undo') : $('next')).focus({ preventScroll: true });
 }
 $('accept').onclick = () => decide('accepted');
 $('reject').onclick = () => decide('rejected');
 $('undo').onclick = () => decide(undefined);
+$('next').onclick = async () => { await show(nextUndecided()); $('accept').focus({ preventScroll: true }); };
 
-/* Toolbar */
-
-for (const button of document.querySelectorAll('[data-view]')) button.onclick = () => { view = button.dataset.view; setDrawing(false); renderStage(); };
-$('follow').onchange = () => stageView?.setFollow?.($('follow').checked);
-$('zoom').onclick = () => {
-  const actual = $('stage').classList.toggle('actual');
-  $('zoom').setAttribute('aria-pressed', String(actual));
-  if (pair) renderOverview();
-};
 $('tolerance').oninput = () => { $('toleranceValue').value = $('tolerance').value; };
-$('tolerance').onchange = () => show(index, { keepView: true });
-
-const isLight = () => getComputedStyle(document.documentElement).colorScheme === 'light' || (getComputedStyle(document.documentElement).colorScheme !== 'dark' && !matchMedia('(prefers-color-scheme: dark)').matches);
-$('theme').onclick = () => {
-  const theme = isLight() ? 'dark' : 'light';
-  document.documentElement.dataset.theme = theme;
-  try { localStorage.setItem('frameledger-theme', theme); } catch { /* The choice lasts until the page closes. */ }
-};
+$('tolerance').onchange = () => show(state.index, { keepView: true });
 
 document.addEventListener('keydown', event => {
-  if (event.ctrlKey || event.metaKey || event.altKey || document.querySelector('dialog[open], :popover-open')) return;
-  const by = { j: 1, k: -1 }[event.key.toLowerCase()];
-  if (by && frames[index + by]) show(index + by);
-  else if (event.key.toLowerCase() === 'n') step(1);
-  else if (event.key.toLowerCase() === 'p') step(-1);
-  else if (event.key.toLowerCase() === 'i') $('ignore').click();
-  else if (event.key === 'Escape' && $('stage').classList.contains('drawing')) setDrawing(false);
-  else if (event.key.toLowerCase() === 'a') decide('accepted');
-  else if (event.key.toLowerCase() === 'r') decide('rejected');
-  else if (['1', '2', '3'].includes(event.key)) document.querySelectorAll('[data-view]')[event.key - 1].click();
+  if (!keysFree(event)) return;
+  const key = event.key.toLowerCase();
+  if (key === 'i') $('ignore').click();
+  else if (key === 'escape' && $('stage').classList.contains('drawing')) setDrawing(false);
+  else if (key === 'a') decide('accepted');
+  else if (key === 'r') decide('rejected');
 });
 
 /* Opening files */
@@ -350,7 +226,7 @@ function setFile(side, file) {
   if (!file) return;
   picked[side] = file;
   $(`${side}Name`).textContent = file.name;
-  $('comparePair').disabled = !(picked.before && picked.after);
+  $('comparePair').disabled = $('swap').hidden = !(picked.before && picked.after);
 }
 for (const side of ['before', 'after']) {
   $(`${side}File`).onchange = event => setFile(side, event.target.files[0]);
@@ -359,8 +235,21 @@ for (const side of ['before', 'after']) {
   zone.ondragleave = () => zone.classList.remove('over');
   zone.ondrop = event => { event.preventDefault(); zone.classList.remove('over'); setFile(side, event.dataTransfer.files[0]); };
 }
-// A file dropped outside a zone would otherwise replace the page.
-for (const type of ['dragover', 'drop']) addEventListener(type, event => event.preventDefault());
+
+/** Images dropped or pasted anywhere fill the empty sides, before first. */
+function take(files) {
+  const images = [...files].filter(file => file.type.startsWith('image/'));
+  if (!images.length) return;
+  if (!dialog.open) $('open').click();
+  if (images.length > 1) { picked.before = picked.after = undefined; images.sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true })); }
+  for (const file of images.slice(0, 2)) setFile(picked.before ? 'after' : 'before', file);
+}
+addEventListener('dragover', event => { event.preventDefault(); if (!dialog.open && event.dataTransfer.types.includes('Files')) document.body.classList.add('dropping'); });
+addEventListener('dragleave', event => { if (!event.relatedTarget) document.body.classList.remove('dropping'); });
+// Without this, a dropped file would replace the page. The two zones already handle their own.
+addEventListener('drop', event => { document.body.classList.remove('dropping'); if (event.defaultPrevented) return; event.preventDefault(); take(event.dataTransfer.files); });
+addEventListener('paste', event => take(event.clipboardData.files));
+$('swap').onclick = () => { const { before, after } = picked; setFile('before', after); setFile('after', before); };
 
 $('openForm').onsubmit = async event => {
   event.preventDefault();
@@ -375,16 +264,16 @@ $('openForm').onsubmit = async event => {
 $('folder').onchange = event => {
   const files = new Map([...event.target.files].map(file => [file.webkitRelativePath, file]));
   event.target.value = '';
-  const list = [...files].filter(([path]) => /-actual\.png$/i.test(path) && files.has(path.replace(/-actual\.png$/i, '-expected.png'))).map(([path, file]) => {
+  const list = [...files].filter(([path]) => /-actual\.png$/i.test(path)).map(([path, file]) => {
     const expected = files.get(path.replace(/-actual\.png$/i, '-expected.png'));
-    return { name: path.split('/').slice(1).join('/').replace(/-actual\.png$/i, ''), load: () => Promise.all([toCanvas(expected, expected.name), toCanvas(file, file.name)]) };
+    return { name: path.split('/').slice(1).join('/').replace(/-actual\.png$/i, ''), status: expected ? undefined : 'new', load: () => Promise.all([expected ? toCanvas(expected, expected.name) : null, toCanvas(file, file.name)]) };
   });
-  if (!list.length) { $('openError').textContent = 'No pairs found. The folder needs files ending in -expected.png and -actual.png.'; return; }
+  if (!list.length) { $('openError').textContent = 'No screenshots found. The folder needs files ending in -actual.png, as Playwright writes them.'; return; }
   onDisk = false;
   dialog.close();
   openFrames(list, `${list.length} failed screenshot${list.length === 1 ? '' : 's'}`);
 };
-$('openSamples').onclick = () => { onDisk = false; dialog.close(); openFrames(samples.map(s => ({ ...s })), 'Sample screenshots'); };
+$('openSamples').onclick = () => { onDisk = false; dialog.close(); openFrames(samples.map(s => ({ ...s })), 'Sample screenshots', true); };
 
 /* Export */
 
@@ -393,29 +282,40 @@ function download(blob, name) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
-const stem = () => frames[index].name.split('/').pop().replace(/\.\w+$/, '');
+const stem = () => current().name.split('/').pop().replace(/\.\w+$/, '');
+const loadViewer = () => loadParts(name => fetch(new URL(name, import.meta.url)).then(response => response.text()));
+const reportFrame = (frame, before, after) => ({ ...frame, tolerance: Number($('tolerance').value), ignore: areas(frame), before: before?.toDataURL(), after: after?.toDataURL() });
+async function saveReport(title, frames, name) {
+  download(new Blob([buildReport({ title, frames, parts: await loadViewer() })], { type: 'text/html' }), name);
+  return 'Report downloaded. It opens in any browser, without FrameLedger.';
+}
 const exporters = {
-  report() {
-    const { before, after, result } = pair;
-    const html = buildReport({ title: frames[index].name, result, before: before.toDataURL(), after: after.toDataURL(), marks: markedCanvas(after, result).toDataURL() });
-    download(new Blob([html], { type: 'text/html' }), `${stem()}-report.html`);
-    return 'Report downloaded.';
+  report: () => saveReport(current().name, [reportFrame(current(), state.pair.before, state.pair.after)], `${stem()}-report.html`),
+  async reportAll() {
+    const frames = [];
+    for (const frame of state.frames) {
+      $('status').textContent = `Adding ${frames.length + 1} of ${state.frames.length}…`;
+      frames.push(reportFrame(frame, ...await frame.load()));
+    }
+    return saveReport(`${frames.length} screenshots`, frames, 'frameledger-report.html');
   },
   async png() {
-    const blob = await new Promise(resolve => markedCanvas(pair.after, pair.result).toBlob(resolve, 'image/png'));
+    const { before, after, result } = state.pair;
+    const image = result.status ? after ?? before : markedCanvas(after, result);
+    const blob = await new Promise(resolve => image.toBlob(resolve, 'image/png'));
     if (!blob) throw new Error('The image could not be created.');
     download(blob, `${stem()}-marks.png`);
     return 'Marked image downloaded.';
   },
   async markdown() {
-    const text = frames.filter(f => f.result).map(f => toMarkdown(f.name, f.result, f.verdict)).join('\n\n');
+    const text = state.frames.filter(f => f.result).map(f => toMarkdown(f.name, f.result, f.verdict)).join('\n\n');
     try { await navigator.clipboard.writeText(text); return 'Markdown summary copied.'; }
     catch { download(new Blob([text], { type: 'text/markdown' }), 'frameledger-summary.md'); return 'Clipboard unavailable, so the summary was downloaded.'; }
   },
 };
 for (const button of document.querySelectorAll('[data-export]')) button.onclick = async () => {
   $('exportMenu').hidePopover();
-  if (!pair) return;
+  if (!state.pair) return;
   try { $('status').textContent = await exporters[button.dataset.export](); } catch (error) { $('status').textContent = error.message; }
 };
 
@@ -446,19 +346,20 @@ async function renderSaved() {
 }
 $('savedMenu').addEventListener('toggle', event => { if (event.newState === 'open') renderSaved(); });
 $('save').onclick = async () => {
+  const { pair } = state;
   if (!pair) return;
+  if (pair.result.status) { $('saved').textContent = 'Only a pair of screenshots can be saved.'; return; }
   try {
-    await historyAction('save', { id: Date.now(), name: frames[index].name, before: pair.before.toDataURL(), after: pair.after.toDataURL(), threshold: pair.result.tolerance, ignore: pair.result.ignore });
+    await historyAction('save', { id: Date.now(), name: current().name, before: pair.before.toDataURL(), after: pair.after.toDataURL(), threshold: pair.result.tolerance, ignore: pair.result.ignore });
     await renderSaved();
   } catch { $('saved').textContent = 'Not saved. The browser storage may be full.'; }
 };
 
 /* Start */
 
-try { const theme = localStorage.getItem('frameledger-theme'); if (theme) document.documentElement.dataset.theme = theme; } catch { /* Follow the system theme. */ }
 const review = ['127.0.0.1', 'localhost'].includes(location.hostname) ? await fetch('/api/review').then(r => (r.ok ? r.json() : null)).catch(() => null) : null;
 if (review?.length) {
   onDisk = true;
   const load = async path => { const r = await fetch(path); if (!r.ok) throw new Error('This screenshot is no longer on disk.'); return toCanvas(await r.blob()); };
-  await openFrames(review.map(({ accepted, ...frame }, id) => ({ ...frame, id, verdict: accepted ? 'accepted' : undefined, load: () => Promise.all([load(`/api/frames/${id}/before`), load(`/api/frames/${id}/after`)]) })), 'Baselines on this computer');
-} else await openFrames(samples.map(s => ({ ...s })), 'Sample screenshots');
+  await openFrames(review.map(({ accepted, ...frame }, id) => ({ ...frame, id, verdict: accepted ? 'accepted' : undefined, load: () => Promise.all([frame.status === 'new' ? null : load(`/api/frames/${id}/before`), frame.status === 'removed' ? null : load(`/api/frames/${id}/after`)]) })), 'Baselines on this computer', true);
+} else await openFrames(samples.map(s => ({ ...s })), 'Sample screenshots', true);

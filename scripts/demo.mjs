@@ -1,5 +1,6 @@
-// Record docs/ from the running studio: one GIF and three screenshots. Nothing here is drawn by hand.
+// Record docs/ from the running studio: one GIF, four screenshots and a report. Nothing here is drawn by hand.
 import { mkdir, writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import gifenc from 'gifenc';
 import { PNG } from 'pngjs';
@@ -7,6 +8,7 @@ import { createApp } from '../server.mjs';
 
 const { GIFEncoder, quantize, applyPalette } = gifenc;
 const docs = new URL('../docs/', import.meta.url);
+const file = name => fileURLToPath(new URL(name, docs));
 const server = createApp();
 await new Promise(done => server.listen(0, '127.0.0.1', done));
 const browser = await chromium.launch({ channel: process.env.FRAMELEDGER_CHANNEL });
@@ -60,20 +62,33 @@ try {
   await writeFile(new URL('checkout-before.png', examples), Buffer.from(pair[0], 'base64'));
   await writeFile(new URL('checkout-after.png', examples), Buffer.from(pair[1], 'base64'));
 
+  // The report linked from the README, exported the way anyone would.
+  const reviewer = await browser.newPage({ colorScheme: 'light' });
+  await reviewer.goto(page.url().split('#')[0]);
+  await reviewer.getByText('64 rows added').waitFor();
+  await reviewer.getByRole('button', { name: 'Export' }).click();
+  const download = reviewer.waitForEvent('download');
+  await reviewer.getByRole('button', { name: 'HTML report of every screenshot' }).click();
+  await (await download).saveAs(file('report.html'));
+  await reviewer.close();
+
   await page.keyboard.press('n');
+  await page.setViewportSize({ width: 1200, height: 630 });
+  await settle();
+  await page.screenshot({ path: file('social.png') });
   await page.setViewportSize({ width: 1360, height: 800 });
   await settle();
-  await page.screenshot({ path: new URL('aligned-light.png', docs).pathname.replace(/^\/([A-Z]:)/i, '$1') });
+  await page.screenshot({ path: file('aligned-light.png') });
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.keyboard.press('j');
   await page.getByText('88 rows added').waitFor();
   await settle();
-  await page.screenshot({ path: new URL('aligned-dark.png', docs).pathname.replace(/^\/([A-Z]:)/i, '$1') });
+  await page.screenshot({ path: file('aligned-dark.png') });
   await page.emulateMedia({ colorScheme: 'light' });
   await page.setViewportSize({ width: 390, height: 844 });
   await settle();
-  await page.screenshot({ path: new URL('phone.png', docs).pathname.replace(/^\/([A-Z]:)/i, '$1') });
-  console.log('Recorded docs/demo.gif, aligned-light.png, aligned-dark.png and phone.png');
+  await page.screenshot({ path: file('phone.png') });
+  console.log('Recorded docs/demo.gif, aligned-light.png, aligned-dark.png, phone.png, social.png and report.html');
 } finally {
   await browser.close();
   server.close();

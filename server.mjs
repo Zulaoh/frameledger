@@ -7,7 +7,7 @@ import { acceptFrame, undoFrame } from './review.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const files = new Set(['index.html', 'styles.css', 'favicon.svg', 'app.mjs', 'stage.mjs', 'samples.mjs', 'worker.mjs',
-  'compare.mjs', 'align.mjs', 'report.mjs', 'history.mjs']);
+  'viewer.mjs', 'compare.mjs', 'align.mjs', 'report.mjs', 'report-page.mjs', 'history.mjs']);
 const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml' };
 
 async function readJson(req) {
@@ -29,15 +29,16 @@ export function createApp(frames = null, configPath = undefined) {
     try {
       if (path === '/api/review') {
         const config = frames ? await loadConfig(configPath) : {};
-        return send(200, JSON.stringify(frames && frames.map(({ name, target, reason, original }) => ({ name, writable: Boolean(target), reason, accepted: Boolean(original), ignore: regionsFor(config, name) }))), 'application/json');
+        return send(200, JSON.stringify(frames && frames.map(({ name, status, target, reason, accepted }) => ({ name, status, writable: Boolean(target), reason, accepted: Boolean(accepted), ignore: regionsFor(config, name) }))), 'application/json');
       }
       const [, id, action] = path.match(/^\/api\/frames\/(\d+)\/(before|after|accept|undo|ignore)$/) ?? [];
       if (action) {
         const frame = frames?.[id];
         if (!frame) return send(404, 'Unknown frame');
         if (action === 'before' || action === 'after') {
+          if (!frame[action]) return send(404, 'This screenshot has only one side');
           if (!['GET', 'HEAD'].includes(req.method)) return send(405);
-          return send(200, action === 'before' && frame.original ? frame.original : await readFile(frame[action]), 'image/png');
+          return send(200, action === 'before' && frame.accepted ? frame.original : await readFile(frame[action]), 'image/png');
         }
         // A custom header cannot be sent cross-origin without a preflight, which this server never grants.
         if (req.method !== 'POST' || req.headers['x-frameledger'] !== '1') return send(405);

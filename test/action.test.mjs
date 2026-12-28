@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -61,6 +61,8 @@ test('both steps run as the workflow runs them', async t => {
   await mkdir(join(dir, 'test-results/home'), { recursive: true });
   await mkdir(join(dir, 'shots'));
   for (const [name, value] of [['shots/home.png', 0], ['test-results/home/home-expected.png', 0], ['test-results/home/home-actual.png', 120]]) await writeFile(join(dir, name), png(value));
+  await mkdir(join(dir, 'test-results/new'));
+  await writeFile(join(dir, 'test-results/new/new-actual.png'), png(9));
   await writeFile(join(dir, 'event.json'), JSON.stringify({ pull_request: { number: 7, head: { sha: 'abc123' } } }));
   const files = Object.fromEntries(['GITHUB_OUTPUT', 'GITHUB_STEP_SUMMARY'].map(name => [name, join(dir, name)]));
   const run = (step, env = {}) => new Promise((done, fail) => execFile(process.execPath, [script, step], { cwd: dir, env: { ...process.env, ...files, RUNNER_TEMP: dir,
@@ -69,13 +71,15 @@ test('both steps run as the workflow runs them', async t => {
 
   assert.match(await run('compare', { RESULTS: 'missing' }), /::warning.*missing does not exist/);
   await run('compare');
-  const [, FOLDER] = (await readFile(files.GITHUB_OUTPUT, 'utf8')).match(/^folder=(.+)\nfailed=1\n$/);
+  const [, FOLDER, report] = (await readFile(files.GITHUB_OUTPUT, 'utf8')).match(/^folder=(.+)\nreport=(.+)\nfailed=2\n$/);
   assert.match(await readFile(files.GITHUB_STEP_SUMMARY, 'utf8'), /shots\/home\.png/);
-  assert.deepEqual(await readdir(join(FOLDER, 'reports')), ['01-shots-home.html']);
+  assert.match(await readFile(files.GITHUB_STEP_SUMMARY, 'utf8'), /new-actual\.png<\/code>: new screenshot/);
+  assert.equal(report, join(FOLDER, 'web.html'));
+  assert.match(await readFile(report, 'utf8'), /2 failed screenshots/);
 
   const fine = await github(t);
   await run('comment', { FOLDER, GITHUB_API_URL: fine.api });
-  assert.match(fine.calls.at(-1).body, /^<!-- frameledger:web -->\n### FrameLedger: 1 failed screenshot[^]*example\.com\/r[^]*abc123/);
+  assert.match(fine.calls.at(-1).body, /^<!-- frameledger:web -->\n### FrameLedger: 2 failed screenshots[^]*example\.com\/r[^]*abc123/);
   const fork = await github(t, { status: 403 });
   assert.match(await run('comment', { FOLDER, GITHUB_API_URL: fork.api }), /::warning.*forks are read-only/);
 });

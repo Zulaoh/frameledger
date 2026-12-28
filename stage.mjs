@@ -2,7 +2,7 @@
 import { describeEntry, paintMarks } from './compare.mjs';
 
 const SVG = 'http://www.w3.org/2000/svg';
-const calm = matchMedia('(prefers-reduced-motion: reduce)');
+export const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 function node(tag, props = {}, ...children) {
   const element = Object.assign(document.createElement(tag), props);
@@ -40,7 +40,9 @@ function alignedView(stage, { before, after, result, onPick, onDraw }) {
 
   let progress = calm.matches ? 1 : 0;
   let selected = -1;
+  const arriving = () => before.getAnimations().length > 0; // Ribbons wait until the images have stopped.
   function draw() {
+    if (arriving()) return;
     const origin = root.getBoundingClientRect();
     const [l, r] = [before.getBoundingClientRect(), after.getBoundingClientRect()];
     if (!l.width) return;
@@ -54,13 +56,13 @@ function alignedView(stage, { before, after, result, onPick, onDraw }) {
     const ribbon = (a, ah, b, bh, kind, index = -1) => {
       // The left end starts level with the right one and settles where the rows really were.
       const from = b + (a - b) * progress;
-      const band = shape('path', { class: `ribbon ${kind}${index >= 0 && index === selected ? ' on' : ''}`, d:
+      const band = shape('path', { class: `ribbon ${kind}${index >= 0 && index === selected ? ' on' : ''}`, ...(index >= 0 && { 'data-entry': index }), d:
         `M${x1} ${at(from)}C${x1 + bend} ${at(from)} ${x2 - bend} ${at(b)} ${x2} ${at(b)}V${at(b + bh)}C${x2 - bend} ${at(b + bh)} ${x1 + bend} ${at(from + ah)} ${x1} ${at(from + ah)}Z` });
       if (index >= 0) band.addEventListener('click', () => onPick(index));
       svg.append(band);
     };
     const patch = (x, y, w, h, kind, index) => {
-      const rect = shape('rect', { class: `patch ${kind}${index === selected ? ' on' : ''}`, x, y, width: Math.max(w, 2), height: Math.max(h, 2) });
+      const rect = shape('rect', { class: `patch ${kind}${index === selected ? ' on' : ''}`, 'data-entry': index, x, y, width: Math.max(w, 2), height: Math.max(h, 2) });
       rect.addEventListener('click', () => onPick(index));
       svg.append(rect);
     };
@@ -88,8 +90,9 @@ function alignedView(stage, { before, after, result, onPick, onDraw }) {
   const observer = new ResizeObserver(draw);
   observer.observe(root);
   if (!progress) {
-    const start = performance.now();
+    let start = performance.now();
     const step = now => {
+      if (arriving()) { start = now; return requestAnimationFrame(step); }
       const t = Math.min(1, (now - start) / 520);
       progress = 1 - (1 - t) ** 4;
       if (!root.isConnected) return observer.disconnect();
@@ -208,17 +211,30 @@ function wipeView(stage, { before, after, result }) {
   range.addEventListener('input', move);
   move();
   stage.replaceChildren(plate);
-  // Sweep in from the side once, so the two layers explain themselves.
-  if (!calm.matches) plate.animate([{ '--at': '96%' }, { '--at': '50%' }], { duration: 620, easing: 'cubic-bezier(.2,.8,.2,1)' });
   return spotlight(stage, plate, { width }, result);
 }
 
 function marksView(stage, { after, result, follow }) {
-  const plate = node('div', { className: `plate marks${follow ? ' follow' : ''}` },
-    label(markedCanvas(after, result, true), 'Differences position by position'), label(markedCanvas(after, result), 'Differences after alignment'));
+  const flat = label(node('canvas', { width: after.width, height: after.height }), 'Differences position by position');
+  const plate = node('div', { className: 'plate marks' }, flat, label(markedCanvas(after, result), 'Differences after alignment'));
   plate.dataset.height = after.height;
+  let painted = false;
+  const setFollow = on => {
+    // Painting a tall page takes a phone over a second, so the second reading waits until someone asks for it.
+    if (!on && !painted) { flat.getContext('2d').drawImage(markedCanvas(after, result, true), 0, 0); painted = true; }
+    plate.classList.toggle('follow', on);
+  };
+  setFollow(follow);
   stage.replaceChildren(plate);
-  return { ...spotlight(stage, plate, after, result), setFollow: on => plate.classList.toggle('follow', on) };
+  return { ...spotlight(stage, plate, after, result), setFollow };
 }
 
-export const views = { aligned: alignedView, wipe: wipeView, marks: marksView };
+/** A new screenshot or a leftover baseline: one image and nothing to compare it with. */
+function singleView(stage, { before, after }) {
+  const image = after ?? before;
+  const text = after ? 'New' : 'Baseline';
+  stage.replaceChildren(node('div', { className: 'plate single' }, node('p', { className: 'side' }, `${text} `, node('small', { textContent: `${image.width} × ${image.height}` })), label(image, text)));
+  return { reveal() {}, locate: () => ({ top: 0, height: 0 }) };
+}
+
+export const views = { aligned: alignedView, wipe: wipeView, marks: marksView, single: singleView };

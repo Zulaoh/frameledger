@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { AxeBuilder } from '@axe-core/playwright';
 import { chromium, firefox, webkit } from '@playwright/test';
 import { createApp } from '../server.mjs';
@@ -56,11 +56,28 @@ async function studio(context) {
   await page.getByText('48 rows removed').waitFor();
   await page.keyboard.press('a');
   await page.locator('#stamp', { hasText: 'Accepted' }).waitFor();
+  assert.match(page.url(), /#ferry-timetable\.png$/);
+  await page.keyboard.press('Enter'); // The focus is on "Next screenshot".
+  await page.getByText('88 rows added').waitFor();
+  await page.keyboard.press('r');
+  await page.keyboard.press('Enter');
+  await page.getByText('64 rows added').waitFor();
+  await page.keyboard.press('a');
+  await page.getByText('All 3 decided: 2 accepted, 1 rejected.').waitFor();
+  await page.goto(`${url}/#usage.png`);
+  await page.reload();
+  await page.getByText('88 rows added').waitFor();
+  await page.keyboard.press('k');
+  await page.getByText('48 rows removed').waitFor();
   await page.keyboard.press('k');
   await page.getByText('64 rows added').waitFor();
 
   await page.keyboard.press('n');
   await page.getByText('1 of 3', { exact: true }).waitFor();
+  await entries.nth(0).hover();
+  await page.locator('.links [data-entry="0"].hint').first().waitFor();
+  await page.locator('.links .patch[data-entry="2"]').first().hover();
+  await page.locator('#entries button[data-entry="2"].hint').waitFor();
   await entries.nth(2).click();
   assert.equal(await page.locator('.detail canvas').count(), 2);
   await page.getByRole('button', { name: 'Always ignore this area' }).click();
@@ -86,10 +103,15 @@ async function studio(context) {
   await entries.nth(2).click();
   await page.locator('.spotlight').waitFor();
 
+  await page.getByRole('button', { name: 'Export' }).click();
+  const everything = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'HTML report of every screenshot' }).click();
+  await report(context, await (await everything).path());
+
   for (const name of ['HTML report', 'Marked image (PNG)']) {
     const download = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Export' }).click();
-    await page.getByRole('button', { name }).click();
+    await page.getByRole('button', { name, exact: true }).click();
     assert.match((await download).suggestedFilename(), /^checkout-/);
   }
   await page.getByRole('button', { name: 'Saved' }).click();
@@ -97,6 +119,20 @@ async function studio(context) {
   await page.locator('#saved button').first().click();
   await page.locator('#source', { hasText: 'Saved comparison' }).waitFor();
   await page.getByText('64 rows added').waitFor();
+
+  // Two files dropped on the page itself, in the wrong order.
+  await page.evaluate(async () => {
+    const image = shade => new Promise(done => { const c = document.createElement('canvas'); c.width = c.height = 40; const g = c.getContext('2d'); g.fillStyle = shade; g.fillRect(0, 0, 40, 40); c.toBlob(done); });
+    const dataTransfer = new DataTransfer();
+    for (const [name, shade] of [['shot-10.png', 'red'], ['shot-9.png', 'blue']]) dataTransfer.items.add(new File([await image(shade)], name, { type: 'image/png' }));
+    document.body.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
+  });
+  assert.equal(await page.locator('#beforeName').innerText(), 'shot-9.png');
+  await page.getByRole('button', { name: 'Swap sides' }).click();
+  assert.equal(await page.locator('#beforeName').innerText(), 'shot-10.png');
+  await page.getByRole('button', { name: 'Compare' }).click();
+  await page.getByText('#ff0000 became #0000ff').waitFor();
+  assert.doesNotMatch(page.url(), /#/, 'the address does not promise files only this page has');
 
   await page.getByRole('button', { name: 'Open images' }).click();
   await page.locator('#beforeFile').setInputFiles({ name: 'broken.png', mimeType: 'image/png', buffer: Buffer.from('not an image') });
@@ -110,6 +146,34 @@ async function studio(context) {
   await page.close();
 }
 
+/** The downloaded file on its own: no server, no network. */
+async function report(context, path) {
+  const page = await context.newPage();
+  const problems = [];
+  page.on('pageerror', error => problems.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') problems.push(message.text()); });
+  page.on('request', request => { if (!/^(file|data|blob):/.test(request.url())) problems.push(request.url()); });
+  const file = join(fixture, `every-${context.browser().browserType().name()}.html`);
+  await writeFile(file, await readFile(path)); // Downloads have no extension.
+  await page.goto(pathToFileURL(file).href);
+  await page.getByText('64 rows added').waitFor();
+  assert.equal(await page.locator('#frames button').count(), 3);
+  assert.equal(await page.locator('.aligned canvas').count(), 2);
+  await page.keyboard.press('n');
+  await page.getByText('1 of 3', { exact: true }).waitFor();
+  await page.keyboard.press('3');
+  await page.locator('.marks canvas').nth(1).waitFor();
+  await page.keyboard.press('j');
+  await page.getByText('48 rows removed').waitFor();
+  await page.reload();
+  await page.getByText('48 rows removed').waitFor(); // The address remembers the screenshot.
+  await accessible(page);
+  await page.setViewportSize({ width: 360, height: 740 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360);
+  assert.deepEqual(problems, []);
+  await page.close();
+}
+
 async function playwrightProject() {
   const html = extra => `data:text/html,${encodeURIComponent(`<body style="margin:0;font:16px sans-serif"><h1>Orders</h1>${extra}<p>First order</p><p>Second order</p><button>Pay</button>`)}`;
   const writeSpec = extra => writeFile(join(fixture, 'orders.spec.js'), `import { test, expect } from '@playwright/test';
@@ -118,7 +182,9 @@ test('orders', async ({ page }) => { await page.goto(${JSON.stringify(html(extra
   await writeFile(join(fixture, 'package.json'), '{"type":"module"}');
   await writeFile(join(fixture, 'playwright.config.js'), `export default { reporter: 'line', use: { channel: ${JSON.stringify(channel)}, viewport: { width: 600, height: 300 } } };`);
   await writeSpec('');
-  await runTests('--update-snapshots');
+  await runTests();
+  const first = await node([cli, 'report', '--out', 'first.html'], fixture);
+  assert.match(first.output, /orders-1?-?.*\.png: new screenshot/, 'the run that writes the baseline');
   assert.equal((await runTests()).status, 0, 'the fresh baseline passes');
   await writeSpec('<p style="background:gold;padding:20px">Shipping is delayed</p>');
   assert.notEqual((await runTests()).status, 0, 'the changed page fails');

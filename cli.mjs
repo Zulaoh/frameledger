@@ -2,9 +2,9 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { basename, relative } from 'node:path';
 import { parseArgs } from 'node:util';
-import { describeEntry, summarize } from './compare.mjs';
-import { CONFIG, loadConfig, regionsFor } from './config.mjs';
-import { diffBuffers, writeReport } from './diff-files.mjs';
+import { STATUS, describeEntry, summarize } from './compare.mjs';
+import { CONFIG, allRegions, loadConfig } from './config.mjs';
+import { diffBuffers, reportFrames, reportOne } from './diff-files.mjs';
 import { pairFolders, pairPlaywright } from './review.mjs';
 import { createApp } from './server.mjs';
 
@@ -12,6 +12,8 @@ const USAGE = `FrameLedger: review screenshot changes like a text diff
 
   frameledger review [results]               Review failed Playwright screenshots (default: test-results)
   frameledger review <baseline> <current>    Review two folders with matching file names
+  frameledger report [results] | <baseline> <current>
+                                             Write the same list as one HTML file to share
   frameledger diff <before.png> <after.png>  Print what changed; exits 1 when images differ
   frameledger capture <url> <baseline.png>   Save a 1280 x 720 screenshot (needs Playwright)
   frameledger compare <url> <baseline.png> <report.html>
@@ -21,6 +23,7 @@ Options
   --tolerance <0-255>  Channel difference that still counts as equal (default 16)
   --ignore <x,y,w,h>   diff, compare: skip an area of the baseline; repeat for more
   --report <file>      diff: also write a standalone HTML report
+  --out <file>         report: where to write it (default: frameledger-report.html)
   --json               diff: print machine-readable output
   --port <number>      review: port to listen on (default: any free port)
 
@@ -31,9 +34,9 @@ class UsageError extends Error {}
 /** Areas from the command line, plus those in frameledger.json for this baseline's path or file name. */
 async function ignoredAreas(baseline, options) {
   const typed = (options.ignore ?? []).map(value => value.split(',').map(part => (part.trim() ? Number(part) : NaN)));
-  const config = await loadConfig();
+  const regions = allRegions(await loadConfig());
   const names = new Set([relative(process.cwd(), baseline).replaceAll('\\', '/'), basename(baseline)]);
-  const saved = [...names].flatMap(name => { const { own, shared } = regionsFor(config, name); return [...own, ...shared]; });
+  const saved = [...names].flatMap(regions);
   return [...typed, ...new Map(saved.map(region => [String(region), region])).values()];
 }
 
@@ -60,27 +63,39 @@ async function screenshot(url) {
   } finally { await browser.close(); }
 }
 
+const findFrames = (name, args) => {
+  if (args.length > 2) throw new UsageError(`${name} takes one or two folders.`);
+  return args.length === 2 ? pairFolders(...args) : pairPlaywright(args[0] ?? 'test-results');
+};
+
 const commands = {
   async review(args, options) {
-    if (args.length > 2) throw new UsageError('review takes one or two folders.');
-    const { frames, unmatched } = args.length === 2 ? await pairFolders(...args) : await pairPlaywright(args[0] ?? 'test-results');
-    if (unmatched) console.log(`${unmatched} file(s) exist in only one folder and are not shown.`);
-    if (!frames.length) return console.log('No screenshot pairs to review.');
+    const frames = await findFrames('review', args);
+    if (!frames.length) return console.log('No screenshots to review.');
     await loadConfig(); // Report a broken file now, not on the first screenshot.
     const server = createApp(frames, CONFIG);
     await new Promise((done, fail) => server.once('error', fail).listen(Number(options.port ?? 0), '127.0.0.1', done));
     console.log(`Reviewing ${frames.length} screenshot(s) at http://127.0.0.1:${server.address().port}\nPress Ctrl+C when you are done.`);
   },
+  async report(args, options, tolerance) {
+    const frames = await findFrames('report', args);
+    if (!frames.length) return console.log('No screenshots to report.');
+    const config = await loadConfig();
+    const out = options.out ?? 'frameledger-report.html';
+    const compared = await reportFrames(out, `${frames.length} screenshot${frames.length === 1 ? '' : 's'}`, frames, tolerance, allRegions(config));
+    for (const { name, result } of compared) console.log(`${name}: ${result.status ? STATUS[result.status].toLowerCase() : result.identical ? 'no differences' : summarize(result)}`);
+    console.log(`\nReport: ${out}`);
+  },
   async diff(args, options, tolerance) {
     if (args.length !== 2) throw new UsageError('diff needs two PNG files.');
     const [before, after] = await Promise.all(args.map(path => readFile(path)));
-    const compared = diffBuffers(before, after, tolerance, await ignoredAreas(args[0], options));
+    const result = diffBuffers(before, after, tolerance, await ignoredAreas(args[0], options));
     if (options.json) {
-      const { flatMask, mask, runs, ...summary } = compared.result;
+      const { flatMask, mask, runs, ...summary } = result;
       console.log(JSON.stringify(summary, null, 2));
-    } else printLedger(basename(args[1]), compared.result);
-    if (options.report) await writeReport(options.report, basename(args[1]), before, after, compared);
-    process.exitCode = compared.result.identical ? 0 : 1;
+    } else printLedger(basename(args[1]), result);
+    if (options.report) await reportOne(options.report, basename(args[1]), before, after, result);
+    process.exitCode = result.identical ? 0 : 1;
   },
   async capture(args) {
     if (args.length !== 2) throw new UsageError('capture needs a URL and an output file.');
@@ -92,9 +107,9 @@ const commands = {
     const [url, baseline, report] = args;
     const before = await readFile(baseline);
     const after = await screenshot(url);
-    const compared = diffBuffers(before, after, tolerance, await ignoredAreas(baseline, options));
-    printLedger(url, compared.result);
-    await writeReport(report, url, before, after, compared);
+    const result = diffBuffers(before, after, tolerance, await ignoredAreas(baseline, options));
+    printLedger(url, result);
+    await reportOne(report, url, before, after, result);
     console.log('Report:', report);
   },
 };
@@ -103,7 +118,7 @@ try {
   let parsed;
   try {
     parsed = parseArgs({ allowPositionals: true, options: {
-      tolerance: { type: 'string', default: '16' }, report: { type: 'string' }, json: { type: 'boolean' }, ignore: { type: 'string', multiple: true },
+      tolerance: { type: 'string', default: '16' }, report: { type: 'string' }, out: { type: 'string' }, json: { type: 'boolean' }, ignore: { type: 'string', multiple: true },
       port: { type: 'string' }, help: { type: 'boolean', short: 'h' },
     } });
   } catch (error) { throw new UsageError(error.message); }

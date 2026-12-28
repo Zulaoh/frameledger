@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { request } from 'node:http';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PNG } from 'pngjs';
@@ -32,7 +32,7 @@ test('Playwright results lead back to the baseline, once per retry', async t => 
     'test-results/home/home-expected.png': OLD, 'test-results/home/home-actual.png': NEW, 'test-results/home/home-diff.png': NEW,
     'test-results/home-retry1/home-expected.png': OLD, 'test-results/home-retry1/home-actual.png': NEW,
   });
-  const { frames } = await pairPlaywright(join(dir, 'test-results'), dir);
+  const frames = await pairPlaywright(join(dir, 'test-results'), dir);
   assert.equal(frames.length, 1);
   assert.equal(frames[0].name, 'tests/home.spec.ts-snapshots/home-chromium-linux.png');
   await acceptFrame(frames[0]);
@@ -46,7 +46,7 @@ test('ambiguous or stale baselines are never overwritten', async t => {
     's/home-chromium.png': OLD, 's/home-firefox.png': OLD,
     'test-results/x/home-expected.png': OLD, 'test-results/x/home-actual.png': NEW,
   });
-  const { frames: [frame] } = await pairPlaywright(join(dir, 'test-results'), dir);
+  const [frame] = await pairPlaywright(join(dir, 'test-results'), dir);
   assert.equal(frame.target, null);
   await assert.rejects(acceptFrame(frame), /2 baselines are identical/);
   const stale = { before: join(dir, 'test-results/x/home-expected.png'), after: join(dir, 'test-results/x/home-actual.png'), target: join(dir, 's/home-chromium.png') };
@@ -54,16 +54,47 @@ test('ambiguous or stale baselines are never overwritten', async t => {
   await assert.rejects(acceptFrame(stale), /baseline changed/);
 });
 
-test('folders pair by relative path and count the rest', async t => {
-  const dir = await project(t, { 'a/x/1.png': OLD, 'a/2.png': OLD, 'b/x/1.png': NEW, 'b/3.png': NEW });
-  const { frames, unmatched } = await pairFolders(join(dir, 'a'), join(dir, 'b'));
-  assert.deepEqual(frames.map(f => f.name), ['x/1.png']);
-  assert.equal(unmatched, 2);
+test('folders pair by relative path, and the rest is new or removed', async t => {
+  const dir = await project(t, { 'a/x/1.png': OLD, 'a/2.png': OLD, 'b/x/1.png': NEW, 'b/y/3.png': NEW });
+  const frames = await pairFolders(join(dir, 'a'), join(dir, 'b'));
+  assert.deepEqual(frames.map(f => [f.name, f.status]), [['2.png', 'removed'], ['x/1.png', undefined], ['y/3.png', 'new']]);
+  const [removed, , created] = frames;
+  await acceptFrame(created);
+  assert.deepEqual(await readFile(join(dir, 'a/y/3.png')), NEW);
+  await acceptFrame(removed);
+  await assert.rejects(access(join(dir, 'a/2.png')), /ENOENT/);
+  await undoFrame(created);
+  await undoFrame(removed);
+  await assert.rejects(access(join(dir, 'a/y/3.png')), /ENOENT/);
+  assert.deepEqual(await readFile(join(dir, 'a/2.png')), OLD);
+  await writeFile(join(dir, 'a/y/3.png'), OLD);
+  await assert.rejects(acceptFrame(created), /baseline changed/, 'someone else added it meanwhile');
+});
+
+test('a new Playwright screenshot points at the baseline Playwright just wrote', async t => {
+  const dir = await project(t, { 's/new-linux.png': NEW, 'test-results/x/new-actual.png': NEW, 'test-results/y/other-actual.png': png(7) });
+  const [found, unknown] = await pairPlaywright(join(dir, 'test-results'), dir);
+  assert.deepEqual([found.name, found.status], ['s/new-linux.png', 'new']);
+  await acceptFrame(found);
+  await undoFrame(found);
+  assert.deepEqual(await readFile(found.target), NEW, 'undo keeps what was there');
+  assert.equal(unknown.target, null);
+  await assert.rejects(acceptFrame(unknown), /run the test again/);
+});
+
+test('report writes every screenshot to one file', async t => {
+  const dir = await project(t, { 'a/1.png': OLD, 'b/1.png': NEW, 'b/2.png': NEW });
+  const out = join(dir, 'out.html');
+  const { code, stdout } = await run('report', join(dir, 'a'), join(dir, 'b'), '--out', out);
+  assert.equal(code, 0);
+  assert.match(stdout, /1\.png: 5 of 20 rows changed[^]*2\.png: new screenshot/);
+  const [, data] = (await readFile(out, 'utf8')).match(/id="data">(.*?)<\/script>/);
+  assert.deepEqual(JSON.parse(data).map(f => [f.name, f.status, Boolean(f.before)]), [['1.png', undefined, true], ['2.png', 'new', false]]);
 });
 
 test('the server writes only for its own page', async t => {
-  const dir = await project(t, { 'a/1.png': OLD, 'b/1.png': NEW });
-  const { frames } = await pairFolders(join(dir, 'a'), join(dir, 'b'));
+  const dir = await project(t, { 'a/1.png': OLD, 'b/1.png': NEW, 'b/2.png': NEW });
+  const frames = await pairFolders(join(dir, 'a'), join(dir, 'b'));
   const server = createApp(frames);
   await new Promise(done => server.listen(0, '127.0.0.1', done));
   t.after(() => server.close());
@@ -72,6 +103,8 @@ test('the server writes only for its own page', async t => {
   assert.equal(await call('/'), 200);
   assert.equal(await call('/package.json'), 404);
   assert.equal(await call('/api/frames/9/before'), 404);
+  assert.equal(await call('/api/frames/1/before'), 404, 'a new screenshot has no baseline');
+  assert.equal(await call('/api/frames/1/after'), 200);
   assert.equal(await call('/', 'GET', { host: 'evil.example' }), 403);
   assert.equal(await call('/api/frames/0/accept', 'POST'), 405);
   assert.equal(await call('/api/frames/0/ignore', 'POST'), 405);
