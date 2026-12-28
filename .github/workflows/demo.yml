@@ -24,7 +24,7 @@ jobs:
         env:
           DEMO_PAGE: after.html
         run: npx playwright test
-      - uses: Zulaoh/frameledger@v2.2.0
+      - uses: Zulaoh/frameledger@v2.3.0
         if: ${{ !cancelled() }}
         with:
           working-directory: demo
