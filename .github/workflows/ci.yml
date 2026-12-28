@@ -71,6 +71,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      pages: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -80,6 +81,8 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm run docs:media
       - name: Commit refreshed images
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git add docs examples
           git diff --cached --quiet && exit 0
@@ -87,6 +90,8 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "docs: record images from the app"
           git push
+          # GitHub Pages does not rebuild by itself for a commit made with this token.
+          gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"
       - name: Release new version
         env:
           GH_TOKEN: ${{ github.token }}
