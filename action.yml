@@ -1,5 +1,5 @@
 name: FrameLedger screenshot review
-description: Lists what changed in failed Playwright screenshots, as a pull request comment and HTML reports.
+description: Lists what changed in failed Playwright screenshots, as a pull request comment and an interactive report.
 author: Zulaoh
 branding:
   icon: layers
@@ -16,7 +16,7 @@ inputs:
     description: Channel difference that still counts as equal, 0 to 255.
     default: '16'
   name:
-    description: Name of the report artifact and of the comment. Give each job in a matrix its own.
+    description: Name of the report file and of the comment. Give each job in a matrix its own.
     default: frameledger
 
 outputs:
@@ -24,7 +24,7 @@ outputs:
     description: Number of failed screenshots. Empty when the results folder does not exist.
     value: ${{ steps.compare.outputs.failed }}
   report-url:
-    description: Address of the uploaded reports. Empty when nothing failed.
+    description: Address of the uploaded report. Empty when nothing failed.
     value: ${{ steps.upload.outputs.artifact-url }}
 
 runs:
@@ -41,15 +41,16 @@ runs:
       env:
         RESULTS: ${{ inputs.results }}
         TOLERANCE: ${{ inputs.tolerance }}
+        NAME: ${{ inputs.name }}
       run: node "$GITHUB_ACTION_PATH/action.mjs" compare
 
-    - name: Upload the reports
+    - name: Upload the report
       id: upload
       if: steps.compare.outputs.failed != '' && steps.compare.outputs.failed != '0'
       uses: actions/upload-artifact@v7
       with:
-        name: ${{ inputs.name }}
-        path: ${{ steps.compare.outputs.folder }}/reports
+        path: ${{ steps.compare.outputs.report }}
+        archive: false # An HTML file that is not zipped opens in the browser.
         overwrite: true
 
     - name: Update the pull request comment

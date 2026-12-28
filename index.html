@@ -5,6 +5,12 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>FrameLedger: a text diff for screenshots</title>
 <meta name="description" content="Compare two screenshots and get a list of what was added, removed, moved or recolored. Runs in your browser, no upload.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="FrameLedger: a text diff for screenshots">
+<meta property="og:description" content="See what was added, removed, moved or recolored between two screenshots, instead of a page painted red.">
+<meta property="og:url" content="https://zulaoh.github.io/frameledger/">
+<meta property="og:image" content="https://zulaoh.github.io/frameledger/docs/social.png">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="./favicon.svg">
 <link rel="stylesheet" href="./styles.css">
 <script type="module" src="./app.mjs"></script>
@@ -27,6 +33,7 @@
 </div>
 <div id="exportMenu" popover class="menu">
   <button type="button" data-export="report">HTML report</button>
+  <button type="button" data-export="reportAll" id="reportAll">HTML report of every screenshot</button>
   <button type="button" data-export="png">Marked image (PNG)</button>
   <button type="button" data-export="markdown">Copy Markdown summary</button>
 </div>
@@ -35,6 +42,7 @@
   <aside aria-label="Ledger">
     <section class="frames" aria-labelledby="framesTitle">
       <h2 id="framesTitle">Screenshots <small id="frameCount"></small></h2>
+      <div id="progress" class="progress" aria-hidden="true"></div>
       <ol id="frames"></ol>
     </section>
     <section class="entries" aria-labelledby="entriesTitle">
@@ -62,7 +70,7 @@
       </div>
       <label id="followControl" hidden><input type="checkbox" id="follow" checked> Follow moved rows</label>
       <p id="status" role="status"></p>
-      <div class="stepper" role="group" aria-label="Differences">
+      <div id="stepper" class="stepper" role="group" aria-label="Differences">
         <button type="button" id="previousEntry" aria-label="Previous difference" aria-keyshortcuts="p"><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="m5 12 5-5 5 5"/></svg></button>
         <output id="entryCount">0 of 0</output>
         <button type="button" id="nextEntry" aria-label="Next difference" aria-keyshortcuts="n"><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="m5 8 5 5 5-5"/></svg></button>
@@ -78,6 +86,7 @@
     <div class="verdict">
       <p id="decision" aria-live="polite"></p>
       <button type="button" id="undo" hidden>Undo decision</button>
+      <button type="button" id="next" class="solid" hidden>Next screenshot</button>
       <button type="button" id="reject" aria-keyshortcuts="r">Reject</button>
       <button type="button" id="accept" class="solid" aria-keyshortcuts="a">Accept</button>
     </div>
@@ -92,13 +101,13 @@
       <label id="beforeZone" class="zone"><strong>Before</strong><span id="beforeName">Choose or drop an image</span><input id="beforeFile" type="file" accept="image/png,image/jpeg,image/webp"></label>
       <label id="afterZone" class="zone"><strong>After</strong><span id="afterName">Choose or drop an image</span><input id="afterFile" type="file" accept="image/png,image/jpeg,image/webp"></label>
     </div>
-    <p>Images are read by this page and never uploaded.</p>
+    <p>Or drop and paste images anywhere on the page. They are read here and never uploaded.</p>
     <div class="folder">
       <label class="button">Open Playwright results folder<input id="folder" type="file" webkitdirectory></label>
       <button type="button" id="openSamples">Use the samples</button>
     </div>
     <p id="openError" class="error" role="alert"></p>
-    <div class="actions"><button type="button" onclick="this.closest('dialog').close()">Cancel</button><button type="submit" id="comparePair" class="solid" disabled>Compare</button></div>
+    <div class="actions"><button type="button" id="swap" hidden>Swap sides</button><button type="button" onclick="this.closest('dialog').close()">Cancel</button><button type="submit" id="comparePair" class="solid" disabled>Compare</button></div>
   </form>
 </dialog>
 </body>

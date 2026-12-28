@@ -2,6 +2,28 @@
 
 This project follows [semantic versioning](https://semver.org/).
 
+## 2.3.0
+
+### Added
+- An interactive report. `frameledger report` writes every failed screenshot to one HTML file with the aligned view, wipe, marks and list of changes inside. It works offline and needs nothing installed. [See one](https://zulaoh.github.io/frameledger/docs/report.html).
+- New and removed screenshots. `review` with two folders lists files that exist in only one of them, and accepting creates or deletes the baseline. New Playwright screenshots are listed too.
+- Drop or paste images anywhere on the studio to compare them, and swap the two sides.
+- Pointing at an entry lights up its place on the page, and the other way round.
+- The address names the open screenshot, so a link can point at one.
+- **Next screenshot** after each decision, a progress strip, and a count at the end.
+- A Playwright project to try it on, in [`examples/playwright`](https://github.com/Zulaoh/frameledger/tree/main/examples/playwright).
+
+### Changed
+- The GitHub Action uploads one report that opens in the browser, instead of a zip file with a page for each screenshot.
+- `diff --report` and `compare` write the interactive report.
+- When you change the view, both images move to their new place instead of jumping.
+- **Marks** opens in less than half the time: 1.5 s instead of 3.6 s for a 7,000-pixel page with the processor slowed down four times.
+
+### Fixed
+- A decision is not possible while the next screenshot is still loading.
+
+Existing commands, `frameledger.json` and saved comparisons work as before.
+
 ## 2.2.0
 
 ### Added

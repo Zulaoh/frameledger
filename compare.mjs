@@ -248,18 +248,27 @@ export function paintMarks(b, result, flat = false) {
     for (let x = 0; x < b.width; x++) {
       const m = y * b.width + x;
       const i = m * 4;
-      const inBand = added[y] && x >= band.x && x < band.x + band.w;
-      const [mark, strength] = mask[m] ? [[208, 52, 28], 0.85] : inBand ? [[22, 128, 78], 0.35] : [[255, 255, 255], 0.62];
-      for (let c = 0; c < 3; c++) data[i + c] = b.data[i + c] * (1 - strength) + mark[c] * strength;
+      // Plain numbers, not arrays: this runs for every pixel of the page.
+      let red = 255, green = 255, blue = 255, strength = 0.62;
+      if (mask[m]) { red = 208; green = 52; blue = 28; strength = 0.85; }
+      else if (added[y] && x >= band.x && x < band.x + band.w) { red = 22; green = 128; blue = 78; strength = 0.35; }
+      const keep = 1 - strength;
+      data[i] = b.data[i] * keep + red * strength;
+      data[i + 1] = b.data[i + 1] * keep + green * strength;
+      data[i + 2] = b.data[i + 2] * keep + blue * strength;
       data[i + 3] = 255;
     }
   }
   return data;
 }
 
+/** Screenshots that have only one side. */
+export const STATUS = { new: 'New screenshot, with no baseline yet', removed: 'Baseline without a new screenshot' };
+
 /** Plain Markdown, ready for a pull request comment. */
 export function toMarkdown(name, result, verdict = '') {
   const title = `**${name}**${verdict ? ` (${verdict})` : ''}`;
+  if (result.status) return `${title}: ${STATUS[result.status].toLowerCase()}.`;
   if (result.identical) return `${title}: no differences${result.ignore?.length ? ' outside the ignored areas' : ''}.`;
   const lines = result.entries.map((e, i) => `| ${i + 1} | ${e.kind} | ${e.x}, ${e.at} | ${describeEntry(e)} |`);
   return [`${title}: ${summarize(result)}.`, '',

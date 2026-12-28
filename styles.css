@@ -34,8 +34,6 @@
 :root[data-theme=light] { color-scheme: light; }
 :root[data-theme=dark] { color-scheme: dark; }
 
-@property --at { syntax: "<percentage>"; inherits: true; initial-value: 50%; }
-
 * { box-sizing: border-box; }
 html, body { overflow-x: clip; }
 [hidden] { display: none !important; }
@@ -81,9 +79,15 @@ aside h2 small { font-weight: 400; color: var(--soft); }
 aside li:nth-child(odd) { background: var(--bar); }
 aside li button { display: flex; align-items: baseline; gap: 8px; width: 100%; min-height: 36px; padding: 7px 16px; border: 0; border-left: 3px solid transparent; border-radius: 0; font-weight: 400; text-align: left; white-space: normal; }
 aside li button:hover { background: color-mix(in oklab, var(--bar), var(--carbon) 14%) !important; }
+aside li button.hint { background: color-mix(in oklab, var(--bar), var(--carbon) 14%); }
 aside li button[aria-current] { border-left-color: var(--carbon); font-weight: 600; }
 aside li button:focus-visible { outline-offset: -2px; }
 .frames ol { max-height: 26dvh; overflow: auto; border-block: 1px solid var(--rule); }
+/* One cell per screenshot, inked as it is decided */
+.progress { display: flex; gap: 2px; margin: 0 16px 12px; }
+.progress i { flex: 1; min-width: 0; height: 6px; border-radius: 1px; background: var(--rule); transition: background-color .3s; }
+.progress .accepted { background: var(--added); }
+.progress .rejected { background: repeating-linear-gradient(135deg, var(--removed) 0 3px, transparent 3px 5px); }
 .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .mark { font-size: 12px; font-weight: 600; }
 .mark.accepted { color: var(--added); }
@@ -135,15 +139,17 @@ button[aria-pressed=true]:hover { background: var(--ink); }
 .ribbon { fill: color-mix(in srgb, var(--tone) 34%, transparent); transition: fill .15s; }
 .ribbon.still { fill: color-mix(in srgb, var(--soft) 16%, transparent); }
 .ribbon.added, .ribbon.removed { fill: var(--tone); }
-.ribbon.on, .ribbon:not(.still):hover { fill: color-mix(in srgb, var(--tone) 70%, transparent); }
+.ribbon.on, .ribbon.hint { fill: color-mix(in srgb, var(--tone) 70%, transparent); }
 .patch { fill: color-mix(in srgb, var(--tone) 12%, transparent); stroke: var(--tone); stroke-width: 1.5; transition: fill .15s; }
-.patch.on, .patch:hover { fill: color-mix(in srgb, var(--tone) 28%, transparent); stroke-width: 2.5; }
+.patch.on, .patch.hint { fill: color-mix(in srgb, var(--tone) 28%, transparent); stroke-width: 2.5; }
 .links { --added: var(--on-image-added); --removed: var(--on-image-removed); --changed: var(--on-image-changed); }
 .tag rect { fill: var(--tone); } .tag text { fill: var(--on-image); font-size: 10.5px; font-weight: 700; text-anchor: middle; }
 
 .plate { position: relative; max-width: 1100px; margin: auto; }
 .actual .plate { max-width: none; width: max-content; margin: 0; }
 .plate canvas { width: 100%; }
+.single { width: fit-content; }
+.single canvas { width: auto; max-width: 100%; }
 .wipe canvas { position: absolute; inset: 0 auto auto 0; }
 .actual .wipe { width: 1100px; }
 .wipe canvas:nth-of-type(1) { clip-path: inset(0 calc(100% - var(--at)) 0 0); }
@@ -156,6 +162,16 @@ button[aria-pressed=true]:hover { background: var(--ink); }
 .marks canvas:nth-of-type(2) { position: absolute; inset: 0; opacity: 0; transition: opacity .35s; }
 .marks.follow canvas:nth-of-type(2) { opacity: 1; }
 .spotlight { position: absolute; outline: 3px solid var(--on-image-carbon); outline-offset: 3px; pointer-events: none; }
+
+/* Files over the window */
+.dropping::after { content: "Drop one or two images to compare them"; position: fixed; inset: 12px; z-index: 5; display: grid; place-items: center; border: 2px dashed var(--carbon); border-radius: 8px; background: color-mix(in srgb, var(--paper) 88%, transparent); font-size: 20px; font-weight: 700; pointer-events: none; }
+
+/* A standalone report without scripts */
+.plain { padding: 16px; overflow: auto; }
+.plain table { border-collapse: collapse; margin: 12px 0 28px; }
+.plain td { padding: 6px 12px; }
+.plain tr:nth-child(odd) { background: var(--bar); }
+@media (scripting: none) { main { display: none; } body { height: auto; } }
 
 /* Ignored areas */
 .ignored-area { fill: color-mix(in srgb, var(--on-image-ignored) 38%, transparent); stroke: var(--on-image-ignored); stroke-width: 1.5; stroke-dasharray: 5 4; }
@@ -192,6 +208,7 @@ aside .detail button { grid-column: 1 / -1; justify-content: center; border: 1px
 
 .verdict { border-top: 1px solid var(--rule); }
 .keys { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 0 16px 9px; color: var(--soft); font-size: 13px; }
+.viewport + .keys { padding-top: 9px; border-top: 1px solid var(--rule); }
 kbd { font: inherit; font-weight: 600; border: 1px solid var(--rule); border-bottom-width: 2px; border-radius: 3px; padding: 0 5px; }
 kbd:not(:first-child) { margin-left: 2px; }
 
@@ -210,6 +227,7 @@ dialog p { color: var(--soft); margin: 12px 0; }
 .button { position: relative; display: inline-block; overflow: hidden; }
 .folder, .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .actions { justify-content: flex-end; margin-top: 8px; }
+#swap { margin-right: auto; }
 dialog .error { color: var(--removed); min-height: 1.45em; margin: 12px 0 0; }
 
 @media (max-width: 820px) {
@@ -237,6 +255,8 @@ dialog .error { color: var(--removed); min-height: 1.45em; margin: 12px 0 0; }
   .verdict { flex-wrap: wrap; }
   .verdict p { flex-basis: 100%; }
   .verdict button { flex: 1; min-height: 44px; }
+  .bar:not(:has(#open)) p { display: block; order: 2; flex-basis: 100%; border: 0; padding: 0; margin: 0; }
+  .stamp { right: 20px; bottom: 16px; padding: 2px 10px; border-width: 3px; font-size: 20px; }
   .menu { inset: 100px 12px auto auto; }
 }
 @media (prefers-reduced-motion: reduce) {

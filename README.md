@@ -4,7 +4,7 @@
 
 ![FrameLedger comparing two checkout screenshots: a position-by-position diff, the aligned diff, and accepting the change](docs/demo.gif)
 
-[**Try it in your browser**](https://zulaoh.github.io/frameledger/) with the sample screenshots or your own. Images stay on your computer.
+[**Try it in your browser**](https://zulaoh.github.io/frameledger/) with the sample screenshots or your own, or open [a report it exported](https://zulaoh.github.io/frameledger/docs/report.html). Images stay on your computer.
 
 ## The problem
 
@@ -20,7 +20,7 @@ FrameLedger gives you a list of real changes and a local page to decide on each 
 Requires Node.js 22 or newer.
 
 ```sh
-npm install --save-dev https://github.com/Zulaoh/frameledger/archive/refs/tags/v2.2.0.tar.gz
+npm install --save-dev https://github.com/Zulaoh/frameledger/archive/refs/tags/v2.3.0.tar.gz
 npx playwright test
 npx frameledger review
 ```
@@ -29,11 +29,23 @@ Open the printed address. For each failed screenshot, press <kbd>A</kbd> to acce
 
 A baseline is only written when it can be identified with certainty: FrameLedger looks for the one project file whose bytes match the expected image. If several match, or the file changed since the run, it says so and writes nothing.
 
+New here? [`examples/playwright`](examples/playwright) is a small project with a change to review.
+
 **Failed in CI?** Download the results and review them on your own computer, whatever system CI runs. The [Playwright guide](docs/PLAYWRIGHT.md) has the workflow file.
+
+## Share a report
+
+```sh
+npx frameledger report
+```
+
+This writes `frameledger-report.html`: every failed screenshot in one file, with the same aligned view, wipe, marks and list of changes as the studio. It needs no server, no install and no network, so you can attach it to an issue or send it to a designer. [See one](https://zulaoh.github.io/frameledger/docs/report.html).
+
+The studio exports the same file under **Export**, including what you accepted and rejected.
 
 ## On pull requests
 
-The GitHub Action writes the list of changes as a comment when screenshots fail, and updates that comment on every push. The enlarged images are HTML files in the job's artifacts.
+The GitHub Action writes the list of changes as a comment when screenshots fail, and updates that comment on every push. The comment links to the interactive report, which opens in the browser.
 
 [![The comment: one failed screenshot, with rows added, moved and recolored](docs/pull-request.png)](https://github.com/Zulaoh/frameledger/pull/2)
 
@@ -45,7 +57,7 @@ permissions:
 steps:
   # checkout, setup-node and the installation of your project go here
   - run: npx playwright test
-  - uses: Zulaoh/frameledger@v2.2.0
+  - uses: Zulaoh/frameledger@v2.3.0
     if: ${{ !cancelled() }}
 ```
 
@@ -59,6 +71,8 @@ Point it at two folders with matching file names:
 npx frameledger review baseline/ current/
 ```
 
+A file in only one folder is listed as new or removed. Accepting a new one creates its baseline, and accepting a removed one deletes it.
+
 ## Compare two files in the terminal
 
 ```console
@@ -71,10 +85,10 @@ checkout-after.png   880 x 640 -> 880 x 704
     2  moved      40, 144      560 rows moved down 64 px
     3  recolored  40, 508      #2456c7 became #0b6e4f
 
-  114 of 704 rows changed; a position-by-position diff would flag 458
+  114 of 704 rows changed; a position-by-position diff would flag 457
 ```
 
-The exit code is 0 when the images match, 1 when they differ and 2 on errors. Add `--json` for scripts or `--report out.html` for a single file with the images embedded. The pair above is in [`examples/`](examples).
+The exit code is 0 when the images match, 1 when they differ and 2 on errors. Add `--json` for scripts or `--report out.html` for the report of one pair. The pair above is in [`examples/`](examples).
 
 ## In the studio
 
@@ -85,6 +99,8 @@ The exit code is 0 when the images match, 1 when they differ and 2 on errors. Ad
 - **Marks** paints the differences. Switch off *Follow moved rows* to see what a plain pixel diff would show.
 - **Every entry opens enlarged**, before and after, because a 9-pixel edit cannot be judged at page scale. <kbd>N</kbd> and <kbd>P</kbd> walk through them, and a strip beside the scrollbar maps the whole page.
 - **Ignored areas** hide dates and avatars. Drag over one, and it keeps following its rows when the page moves. They are saved in `frameledger.json`.
+- **Point at an entry** to light up its place on the page, or at the page to find its entry.
+- **Drop or paste images** anywhere to compare your own.
 - **Export** produces an HTML report, a marked PNG, or a Markdown table for a pull request.
 - **Saved** keeps comparisons in this browser.
 
@@ -122,10 +138,12 @@ Median time for one 1280-pixel-wide pair, with a 64-row insertion and one edit, 
 | File | Role |
 | --- | --- |
 | `align.mjs`, `compare.mjs` | The engine. Pure functions, shared by browser and CLI |
-| `app.mjs`, `stage.mjs`, `worker.mjs` | The studio: state, views, background comparison |
+| `viewer.mjs`, `stage.mjs` | What the studio and the report share: lists, views, keyboard |
+| `app.mjs`, `worker.mjs` | The studio: decisions, ignored areas, files, background comparison |
+| `report.mjs`, `report-page.mjs` | The standalone report |
 | `cli.mjs`, `review.mjs`, `config.mjs`, `server.mjs` | Commands, baseline lookup, ignored areas, local server |
 | `action.yml`, `action.mjs` | The GitHub Action |
-| `diff-files.mjs`, `report.mjs`, `history.mjs`, `samples.mjs` | PNG files, HTML report, saved comparisons, sample screens |
+| `diff-files.mjs`, `history.mjs`, `samples.mjs` | PNG files, saved comparisons, sample screens |
 
 There is no build step. The only runtime dependency is [pngjs](https://github.com/pngjs/pngjs), used by the CLI.
 
@@ -150,7 +168,7 @@ npm test                               # engine, CLI, server, report and action
 npx playwright install
 npm run test:browser                   # studio in Chromium, Firefox and WebKit, plus a real Playwright project
 npm run bench                          # time the engine
-npm run docs:media                     # record the images on this page
+npm run docs:media                     # record the images and the report on this page
 ```
 
 Something looks wrong or is missing? [Open an issue](https://github.com/Zulaoh/frameledger/issues/new/choose). A pair of screenshots that FrameLedger describes badly is the most useful report.

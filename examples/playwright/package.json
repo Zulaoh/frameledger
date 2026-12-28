@@ -1,0 +1,14 @@
+{
+  "name": "frameledger-playwright-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "playwright test",
+    "review": "frameledger review",
+    "report": "frameledger report"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "frameledger": "https://github.com/Zulaoh/frameledger/archive/refs/tags/v2.3.0.tar.gz"
+  }
+}

@@ -1,5 +1,5 @@
 // Find screenshot pairs on disk and write accepted ones back to their baseline.
-import { readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 
 const SKIP = new Set(['node_modules', '.git']);
@@ -19,19 +19,20 @@ async function listPngs(root, skip = []) {
 
 const slashed = path => path.split(sep).join('/');
 
-/** Two folders with the same relative paths, from any screenshot tool. */
+/** Two folders with the same relative paths, from any screenshot tool. Files in only one of them are new or removed. */
 export async function pairFolders(baselineDir, currentDir) {
   const [baseRoot, currentRoot] = [resolve(baselineDir), resolve(currentDir)];
   const names = async root => (await listPngs(root)).map(path => relative(root, path));
   const [base, current] = await Promise.all([names(baseRoot), names(currentRoot)]);
-  const known = new Set(base);
-  const frames = current.filter(name => known.has(name)).map(name => ({
-    name: slashed(name), before: join(baseRoot, name), after: join(currentRoot, name), target: join(baseRoot, name),
+  const [inBase, inCurrent] = [new Set(base), new Set(current)];
+  return [...new Set([...base, ...current])].sort().map(name => ({
+    name: slashed(name), target: join(baseRoot, name),
+    before: inBase.has(name) ? join(baseRoot, name) : null, after: inCurrent.has(name) ? join(currentRoot, name) : null,
+    status: !inBase.has(name) ? 'new' : !inCurrent.has(name) ? 'removed' : undefined,
   }));
-  return { frames, unmatched: base.length + current.length - 2 * frames.length };
 }
 
-/** A Playwright results folder: `x-expected.png` next to `x-actual.png`. */
+/** A Playwright results folder: `x-expected.png` next to `x-actual.png`. Without an expected image the screenshot is new. */
 export async function pairPlaywright(resultsDir, projectDir = process.cwd()) {
   const results = resolve(resultsDir);
   const project = resolve(projectDir);
@@ -41,10 +42,11 @@ export async function pairPlaywright(resultsDir, projectDir = process.cwd()) {
   const sizes = new Map(await Promise.all(baselines.map(async path => [path, (await stat(path)).size])));
   const frames = new Map();
   for (const after of files.filter(path => path.endsWith('-actual.png'))) {
-    const before = after.replace(/-actual\.png$/, '-expected.png');
-    if (!present.has(before)) continue;
+    const expected = after.replace(/-actual\.png$/, '-expected.png');
+    const before = present.has(expected) ? expected : null;
     // Results hold a copy of the baseline, not its path, so the baseline is the project file with the same bytes.
-    const bytes = await readFile(before);
+    // For a new screenshot that is the file Playwright has just written.
+    const bytes = await readFile(before ?? after);
     let matches = [];
     for (const path of baselines) if (sizes.get(path) === bytes.length && bytes.equals(await readFile(path))) matches.push(path);
     if (matches.length > 1) {
@@ -53,28 +55,36 @@ export async function pairPlaywright(resultsDir, projectDir = process.cwd()) {
       if (named.length) matches = named;
     }
     const target = matches.length === 1 ? matches[0] : null;
-    const reason = target ? undefined : matches.length ? `${matches.length} baselines are identical to this one` : 'its baseline was not found in this project';
+    const reason = target ? undefined : matches.length ? `${matches.length} baselines are identical to this one` : before ? 'its baseline was not found in this project' : 'Playwright has not written one yet, so run the test again';
     // Retries repeat the same failure in sibling folders: the last one wins.
-    frames.set(target ?? after, { name: target ? slashed(relative(project, target)) : `${basename(dirname(after))}/${basename(after)}`, before, after, target, reason });
+    frames.set(target ?? after, { name: target ? slashed(relative(project, target)) : `${basename(dirname(after))}/${basename(after)}`, before, after, target, reason, status: before ? undefined : 'new' });
   }
-  return { frames: [...frames.values()], unmatched: 0 };
+  return [...frames.values()];
 }
 
-/** Overwrite the baseline. The original bytes stay in memory so the decision can be undone. */
+const bytesOf = path => readFile(path).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
+const same = (a, b) => (a && b ? a.equals(b) : a === b);
+const put = async (path, bytes) => {
+  if (!bytes) return rm(path, { force: true });
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, bytes);
+};
+
+/** Write, create or delete the baseline. The original bytes stay in memory so the decision can be undone. */
 export async function acceptFrame(frame) {
   if (!frame.target) throw new Error(`Cannot accept: ${frame.reason}.`);
-  if (!frame.original) {
-    frame.original = await readFile(frame.target);
-    if (!frame.original.equals(await readFile(frame.before)) && frame.before !== frame.target) {
-      frame.original = undefined;
-      throw new Error('Cannot accept: the baseline changed after these screenshots were taken.');
-    }
-  }
-  await writeFile(frame.target, await readFile(frame.after));
+  if (frame.accepted) return;
+  const after = frame.after && await readFile(frame.after);
+  const original = await bytesOf(frame.target);
+  // Playwright writes a new baseline by itself, so finding the same image there is fine.
+  const expected = frame.before ? await readFile(frame.before) : original && same(original, after) ? original : null;
+  if (!same(original, expected)) throw new Error('Cannot accept: the baseline changed after these screenshots were taken.');
+  await put(frame.target, after);
+  Object.assign(frame, { original, accepted: true });
 }
 
 export async function undoFrame(frame) {
-  if (!frame.original) return;
-  await writeFile(frame.target, frame.original);
-  frame.original = undefined;
+  if (!frame.accepted) return;
+  await put(frame.target, frame.original);
+  Object.assign(frame, { original: undefined, accepted: false });
 }
