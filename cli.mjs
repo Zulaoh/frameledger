@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-import { readFile, writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, relative } from 'node:path';
 import { parseArgs } from 'node:util';
-import { STATUS, countChanges, describeEntry, summarize } from './compare.mjs';
+import { STATUS, countChanges, describeEntry, describeNone, summarize } from './compare.mjs';
 import { CONFIG, allRegions, loadConfig } from './config.mjs';
 import { diffBuffers, reportFrames, reportOne } from './diff-files.mjs';
 import { pairFolders, pairPlaywright } from './review.mjs';
@@ -26,6 +27,7 @@ Options
   --out <file>         report: where to write it (default: frameledger-report.html)
   --json               diff: print machine-readable output
   --port <number>      review: port to listen on (default: any free port)
+  --open               review: open the page in your browser
 
 Ignored areas can also live in frameledger.json. See docs/PLAYWRIGHT.md.`;
 
@@ -43,7 +45,7 @@ async function ignoredAreas(baseline, options) {
 function printLedger(title, result) {
   const size = ({ width, height }) => `${width} x ${height}`;
   console.log(`\n${title}   ${size(result.before)} -> ${size(result.after)}\n`);
-  if (result.identical) return console.log(`  No differences${result.ignore.length ? ' outside the ignored areas' : ''}.\n`);
+  if (result.identical) return console.log(`  ${describeNone(result)}.\n`);
   console.log('  No.  Kind       x, y         Detail');
   result.entries.forEach((e, i) => {
     console.log(`  ${String(i + 1).padStart(3)}  ${e.kind.padEnd(9)}  ${`${e.x}, ${e.at}`.padEnd(11)}  ${describeEntry(e)}`);
@@ -63,27 +65,42 @@ async function screenshot(url) {
   } finally { await browser.close(); }
 }
 
-const findFrames = (name, args) => {
+async function findFrames(name, args) {
   if (args.length > 2) throw new UsageError(`${name} takes one or two folders.`);
-  return args.length === 2 ? pairFolders(...args) : pairPlaywright(args[0] ?? 'test-results');
-};
+  const folders = args.length ? args : ['test-results'];
+  for (const folder of folders) {
+    if ((await stat(folder).catch(() => null))?.isDirectory()) continue;
+    throw new Error(args.length ? `There is no folder called ${folder} here.`
+      : 'There is no test-results folder here. Run your Playwright tests first, from the folder with package.json. If your config sets another outputDir, name it: frameledger review <folder>');
+  }
+  return args.length === 2 ? pairFolders(...args) : pairPlaywright(folders[0]);
+}
+const NOTHING = 'No failed screenshots found. Playwright leaves a -actual.png or -actual.webp file for each one, and clears them on the next run.';
+
+/** Hand the address to the system. Failing to open a browser is no reason to stop: the address is printed too. */
+function openBrowser(address) {
+  const [command, ...args] = { win32: ['explorer.exe', address], darwin: ['open', address] }[process.platform] ?? ['xdg-open', address];
+  spawn(command, args, { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
+}
 
 const commands = {
   async review(args, options) {
     const frames = await findFrames('review', args);
-    if (!frames.length) return console.log('No screenshots to review.');
+    if (!frames.length) return console.log(args.length === 2 ? 'No screenshots in these folders.' : NOTHING);
     await loadConfig(); // Report a broken file now, not on the first screenshot.
     const server = createApp(frames, CONFIG);
     await new Promise((done, fail) => server.once('error', fail).listen(Number(options.port ?? 0), '127.0.0.1', done));
-    console.log(`Reviewing ${frames.length} screenshot(s) at http://127.0.0.1:${server.address().port}\nPress Ctrl+C when you are done.`);
+    const address = `http://127.0.0.1:${server.address().port}`;
+    console.log(`Reviewing ${frames.length} screenshot${frames.length === 1 ? '' : 's'} at ${address}\nPress Ctrl+C when you are done.`);
+    if (options.open) openBrowser(address);
   },
   async report(args, options, tolerance) {
     const frames = await findFrames('report', args);
-    if (!frames.length) return console.log('No screenshots to report.');
+    if (!frames.length) return console.log(args.length === 2 ? 'No screenshots in these folders.' : NOTHING);
     const config = await loadConfig();
     const out = options.out ?? 'frameledger-report.html';
     const compared = await reportFrames(out, `${frames.length} screenshot${frames.length === 1 ? '' : 's'}`, frames, tolerance, allRegions(config));
-    for (const { name, result } of compared) console.log(`${name}: ${result.status ? STATUS[result.status].toLowerCase() : result.identical ? 'no differences' : summarize(result)}`);
+    for (const { name, result } of compared) console.log(`${name}: ${result.status ? STATUS[result.status].toLowerCase() : result.identical ? describeNone(result).replace(/^N/, 'n') : summarize(result)}`);
     if (countChanges(compared) < compared.length) console.log(`\n${compared.length} screenshots, ${countChanges(compared)} different changes.`);
     console.log(`\nReport: ${out}`);
   },
@@ -120,7 +137,7 @@ try {
   try {
     parsed = parseArgs({ allowPositionals: true, options: {
       tolerance: { type: 'string', default: '16' }, report: { type: 'string' }, out: { type: 'string' }, json: { type: 'boolean' }, ignore: { type: 'string', multiple: true },
-      port: { type: 'string' }, help: { type: 'boolean', short: 'h' },
+      port: { type: 'string' }, open: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
     } });
   } catch (error) { throw new UsageError(error.message); }
   const { positionals: [name, ...args], values } = parsed;

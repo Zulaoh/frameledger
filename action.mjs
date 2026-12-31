@@ -2,7 +2,7 @@
 import { appendFile, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { STATUS, describeEntry, summarize } from './compare.mjs';
+import { STATUS, describeEntry, describeNone, summarize } from './compare.mjs';
 import { allRegions, loadConfig } from './config.mjs';
 import { reportFrames } from './diff-files.mjs';
 import { escapeHtml } from './report.mjs';
@@ -16,7 +16,7 @@ const label = name => `<code>${escapeHtml(name.replace(/\s+/g, ' ')).replaceAll(
 
 function section({ name, result }, open, others = []) {
   if (result.status) return `<p>${label(name)}: ${STATUS[result.status].toLowerCase()}.</p>`;
-  if (result.identical) return `<p>${label(name)}: nothing above the tolerance${result.ignore.length ? ' outside the ignored areas' : ''}.</p>`;
+  if (result.identical) return `<p>${label(name)}: ${describeNone(result).replace(/^N/, 'n')}.</p>`;
   const rows = result.entries.slice(0, MAX_ENTRIES).map((e, i) => `| ${i + 1} | ${e.kind} | ${e.x}, ${e.at} | ${describeEntry(e)} |`);
   const rest = result.entries.length - rows.length;
   return [`<details${open ? ' open' : ''}><summary>${label(name)}: ${summarize(result)}${others.length ? `. The same change in ${others.length} more` : ''}</summary>`, '',
@@ -25,11 +25,25 @@ function section({ name, result }, open, others = []) {
     ...(others.length ? ['', `<p>Exactly the same change in ${others.length} more: ${others.map(({ name }) => label(name)).join(', ')}.</p>`] : []), '', '</details>'].join('\n');
 }
 
+const WORDS = { added: 'rows added', removed: 'rows removed', recolored: 'a color changed', shifted: 'a block moved', changed: 'an area edited', resized: 'the width changed' };
+
+/** What to expect before opening anything, the most common first. Rows that moved follow from the others, so they are left out. */
+function tally(results) {
+  const counts = new Map();
+  for (const { entries, status } of results) {
+    for (const kind of new Set(status ? [status] : entries.filter(e => !e.edge).map(e => e.kind))) counts.set(kind, (counts.get(kind) ?? 0) + 1);
+  }
+  const lines = [...counts].filter(([kind]) => WORDS[kind]).sort((p, q) => q[1] - p[1]).map(([kind, n]) => `${WORDS[kind]} in ${n}`);
+  return lines.length ? `Of the ${results.length} changes: ${lines.join(', ')}.` : '';
+}
+
 export function buildComment(screenshots) {
   if (!screenshots.length) return '### FrameLedger: no failed screenshots';
   const count = screenshots.length;
   const groups = [...Map.groupBy(screenshots, screenshot => screenshot.alike ?? screenshot).values()];
   const parts = [`### FrameLedger: ${count} failed screenshot${count === 1 ? '' : 's'}${groups.length < count ? `, ${groups.length} different change${groups.length === 1 ? '' : 's'}` : ''}`];
+  const overview = tally(groups.map(([first]) => first.result));
+  if (overview && groups.length > 1) parts.push(overview);
   let length = parts[0].length;
   let shown = 0;
   for (const [first, ...others] of groups) {
