@@ -12,15 +12,16 @@ Playwright, and most screenshot tests, compare pixels position by position. That
 
 - **Small insertions look like total rewrites.** A 64-pixel notice moves the rest of the page, and the diff image can no longer show you the button that also changed color.
 - **Updating is all or nothing.** `--update-snapshots` rewrites every baseline in the run. There is no built-in step for accepting one image and rejecting the next.
+- **One edit fails many tests.** A new line in a shared header fails every page that shows it. Looking at 40 images to find the one with a second change is how that second change gets accepted.
 
-FrameLedger gives you a list of real changes and a local page to decide on each screenshot.
+FrameLedger gives you a list of real changes, puts screenshots with the same change together, and opens a local page to decide on them.
 
 ## Review failed Playwright screenshots
 
 Requires Node.js 22 or newer.
 
 ```sh
-npm install --save-dev https://github.com/Zulaoh/frameledger/archive/refs/tags/v2.3.0.tar.gz
+npm install --save-dev https://github.com/Zulaoh/frameledger/archive/refs/tags/v2.4.0.tar.gz
 npx playwright test
 npx frameledger review
 ```
@@ -28,6 +29,16 @@ npx frameledger review
 Open the printed address. For each failed screenshot, press <kbd>A</kbd> to accept it and overwrite its baseline, or <kbd>R</kbd> to leave the baseline alone. **Undo decision** puts the old file back while the process is running.
 
 A baseline is only written when it can be identified with certainty: FrameLedger looks for the one project file whose bytes match the expected image. If several match, or the file changed since the run, it says so and writes nothing.
+
+PNG and WebP baselines both work.
+
+### One decision for the same change
+
+![Three pages of a shop got the same notice and are listed as one change, with a button that accepts all three](docs/same-change.png)
+
+Screenshots that changed in exactly the same way are listed together. Look at one, press <kbd>G</kbd> to include the others, then <kbd>A</kbd> to accept them all. **Undo decision** works for the whole group too.
+
+A screenshot joins a group only if the same pixels went and the same pixels came, at the same distance from the top or the bottom of the page. In the picture, the checkout page got the same notice, but its button also changed color. It stays apart, so nobody accepts that by accident.
 
 New here? [`examples/playwright`](examples/playwright) is a small project with a change to review.
 
@@ -45,7 +56,7 @@ The studio exports the same file under **Export**, including what you accepted a
 
 ## On pull requests
 
-The GitHub Action writes the list of changes as a comment when screenshots fail, and updates that comment on every push. The comment links to the interactive report, which opens in the browser.
+The GitHub Action writes the list of changes as a comment when screenshots fail, and updates that comment on every push. Screenshots with the same change share one entry. The comment links to the interactive report, which opens in the browser.
 
 [![The comment: one failed screenshot, with rows added, moved and recolored](docs/pull-request.png)](https://github.com/Zulaoh/frameledger/pull/2)
 
@@ -57,7 +68,7 @@ permissions:
 steps:
   # checkout, setup-node and the installation of your project go here
   - run: npx playwright test
-  - uses: Zulaoh/frameledger@v2.3.0
+  - uses: Zulaoh/frameledger@v2.4.0
     if: ${{ !cancelled() }}
 ```
 
@@ -98,6 +109,7 @@ The exit code is 0 when the images match, 1 when they differ and 2 on errors. Ad
 - **Wipe** puts one image over the other with a draggable divider.
 - **Marks** paints the differences. Switch off *Follow moved rows* to see what a plain pixel diff would show.
 - **Every entry opens enlarged**, before and after, because a 9-pixel edit cannot be judged at page scale. <kbd>N</kbd> and <kbd>P</kbd> walk through them, and a strip beside the scrollbar maps the whole page.
+- **Same change** groups the screenshots that need only one decision.
 - **Ignored areas** hide dates and avatars. Drag over one, and it keeps following its rows when the page moves. They are saved in `frameledger.json`.
 - **Point at an entry** to light up its place on the page, or at the page to find its entry.
 - **Drop or paste images** anywhere to compare your own.
@@ -123,6 +135,8 @@ It follows your system theme, works from the keyboard, and respects reduced moti
 4. A sequence alignment with affine gap costs (Gotoh) pairs the remaining rows. One long gap is cheaper than many short ones, so an inserted block stays one entry.
 5. Paired rows are compared pixel by pixel, and nearby differences are grouped into regions.
 
+To find the same change in other screenshots, each entry becomes a key made of its kind, place and pixels. Moved rows are left out, because the rows added or removed above them explain the move. Equal keys mean equal changes.
+
 If alignment barely explains more than positions do, FrameLedger falls back to comparing by position.
 
 Median time for one 1280-pixel-wide pair, with a 64-row insertion and one edit, on a 2019 Core i3-9100F with Node.js 26. Run `npm run bench` for your own numbers.
@@ -145,19 +159,21 @@ Median time for one 1280-pixel-wide pair, with a 64-row insertion and one edit, 
 | `action.yml`, `action.mjs` | The GitHub Action |
 | `diff-files.mjs`, `history.mjs`, `samples.mjs` | PNG files, saved comparisons, sample screens |
 
-There is no build step. The only runtime dependency is [pngjs](https://github.com/pngjs/pngjs), used by the CLI.
+There is no build step. The CLI has two runtime dependencies: [pngjs](https://github.com/pngjs/pngjs) (MIT) and [@jsquash/webp](https://github.com/jamsinclair/jSquash) (Apache-2.0), which decode images. The studio uses neither.
 
 ## Limits
 
 - Only vertical movement is detected. A block that moves sideways shows up as edited.
-- The CLI reads PNG. The studio also reads JPEG and WebP, up to 20 million pixels.
+- The CLI reads PNG and WebP. The studio also reads JPEG, up to 20 million pixels.
+- Grouping is strict. If the same header is rendered with one different pixel, or in windows of different widths, those screenshots stay in separate groups.
+- To group screenshots, the studio compares every pair in the background. In a long run the groups appear after a moment.
 - When more than about 7,000 rows in a stretch have nothing in common, comparison falls back to positions and says so.
 - Browsers round fractional heights, so a long page can show one-row shifts between blocks. They are listed as they are.
 - Text rendered on different operating systems differs in antialiasing. Raise the tolerance, or capture baselines on the machine that runs the tests.
 
 ## Related tools
 
-[happo/lcs-image-diff](https://github.com/happo/lcs-image-diff) and [pixelhog](https://pypi.org/project/pixelhog/) also align rows, as libraries that output a diff image. [odiff](https://github.com/dmtrKovalenko/odiff) and [pixelmatch](https://github.com/mapbox/pixelmatch) are fast position-based comparers. Hosted services such as Argos and Percy add team approval. FrameLedger is for reviewing on your own machine, with a readable list of changes.
+[happo/lcs-image-diff](https://github.com/happo/lcs-image-diff) and [pixelhog](https://pypi.org/project/pixelhog/) also align rows, as libraries that output a diff image. [odiff](https://github.com/dmtrKovalenko/odiff) and [pixelmatch](https://github.com/mapbox/pixelmatch) are fast position-based comparers. [rebaseline](https://github.com/theghost1980/rebaseline) downloads the report of a GitHub Actions run and accepts its PNG screenshots one by one; choose it if fetching from CI is your main problem. Hosted services such as Argos and Percy add team approval, and Percy also groups matching changes. FrameLedger is for reviewing on your own machine, with a readable list of changes.
 
 ## Development
 

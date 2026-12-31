@@ -9,6 +9,6 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",
-    "frameledger": "https://github.com/Zulaoh/frameledger/archive/refs/tags/v2.3.0.tar.gz"
+    "frameledger": "https://github.com/Zulaoh/frameledger/archive/refs/tags/v2.4.0.tar.gz"
   }
 }

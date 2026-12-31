@@ -16,6 +16,10 @@ Pages read while planning each version, and what each one changed. No assets or 
 | [Playwright: `mask`](https://playwright.dev/docs/api/class-pageassertions) | Keeping ignored areas separate from what makes a test pass |
 | [Playwright trace viewer](https://playwright.dev/docs/trace-viewer) and [reg-suit](https://github.com/reg-viz/reg-suit) | A report that others can open without the project |
 | [upload-artifact](https://github.com/actions/upload-artifact#upload-an-individual-file-unzipped) | One unzipped file, so the report opens from the pull request |
+| [Playwright issue 24310](https://github.com/microsoft/playwright/issues/24310) and [issue 14883](https://github.com/microsoft/playwright/issues/14883) | Years of requests for an accept step, closed as not planned in May 2026. One comment warns that people who are annoyed by failures start to confirm blindly |
+| [Percy: matching diffs](https://www.browserstack.com/docs/percy/visual-testing-workflows/view-percy-build-results/snapshot-grouping-with-matching-diffs) | Grouping only identical changes. Here a group can also be split: one screenshot can be decided on its own |
+| [rebaseline](https://github.com/theghost1980/rebaseline) | Already covers fetching a run from CI, so 2.4 worked on something else |
+| [Playwright release notes](https://playwright.dev/docs/release-notes) | WebP baselines |
 | [FLIP technique](https://aerotwist.com/blog/flip-your-animations/) | Moving both images between views with transforms only |
 | [React Bits](https://www.reactbits.dev), [21st.dev](https://21st.dev) and [Uiverse](https://uiverse.io) | Looked at for interaction ideas. The studio stays without a framework, so nothing was taken |
 | [MDN: prefers-reduced-motion](https://developer.mozilla.org/en-US/docs/Web/CSS/@media/prefers-reduced-motion) | Removing motion on request |

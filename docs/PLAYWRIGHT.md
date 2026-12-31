@@ -14,6 +14,10 @@ If your config sets another `outputDir`, name it: `npx frameledger review path/t
 
 Run the review before the next test run. Playwright clears the results folder each time.
 
+When one edit fails many tests, the screenshots with exactly the same change are listed together. Press <kbd>G</kbd> to decide for all of them at once. Those that changed in any other way stay apart.
+
+Baselines can be PNG or WebP, the format Playwright uses for names ending in `.webp`.
+
 The first run of a new test has no baseline: Playwright writes one and fails the test. That screenshot is listed as **new**, so you can look at it before you commit it.
 
 [`examples/playwright`](../examples/playwright) is a small project to try this on.
@@ -74,7 +78,7 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps
       - run: npx playwright test
-      - uses: Zulaoh/frameledger@v2.3.0
+      - uses: Zulaoh/frameledger@v2.4.0
         if: ${{ !cancelled() }}
 ```
 

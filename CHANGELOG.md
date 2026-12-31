@@ -2,6 +2,19 @@
 
 This project follows [semantic versioning](https://semver.org/).
 
+## 2.4.0
+
+### Added
+- One decision for the same change. Screenshots that changed in exactly the same way are listed together, and <kbd>G</kbd> applies the next accept, reject or undo to all of them. A screenshot with any other new change stays apart.
+- `report`, exported reports and the pull request comment group screenshots the same way, and say how many different changes there are.
+- WebP baselines, which Playwright writes for names ending in `.webp`. `review`, `report`, `diff` and the GitHub Action read them.
+- Three more sample pages, so the studio shows a group on first load.
+
+### Fixed
+- `review` answered "No screenshots to review" when tests with WebP baselines had failed.
+
+Existing commands, `frameledger.json` and saved comparisons work as before. The CLI has one new dependency, [@jsquash/webp](https://github.com/jamsinclair/jSquash), to decode WebP.
+
 ## 2.3.0
 
 ### Added
