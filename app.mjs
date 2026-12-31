@@ -3,12 +3,15 @@ import { countChanges, toMarkdown } from './compare.mjs';
 import { historyAction } from './history.mjs';
 import { buildReport, loadParts } from './report.mjs';
 import { samples } from './samples.mjs';
+import { record, standing } from './session.mjs';
 import { markedCanvas } from './stage.mjs';
 import { $, alikes, gatherFrames, hooks, keysFree, linkedIndex, renderEntries, renderFrames, renderStage, showMessage, state } from './viewer.mjs';
 
 const MAX_PIXELS = 20_000_000;
 const MAX_BYTES = 40 * 1024 * 1024;
 
+const SAMPLES = 'Sample screenshots';
+let busy = false; // true while decisions are being written
 let onDisk = false; // true when the CLI serves this page and can write baselines
 let ticket = 0;
 let jobs = 0;
@@ -18,10 +21,10 @@ const current = () => state.frames[state.index];
 
 const worker = new Worker(new URL('./worker.mjs', import.meta.url), { type: 'module' });
 const waiting = new Map();
-worker.onmessage = ({ data: { id, result, alike, error } }) => {
+worker.onmessage = ({ data: { id, result, alike, count, error } }) => {
   const { resolve, reject } = waiting.get(id);
   waiting.delete(id);
-  if (error) reject(new Error(error)); else resolve({ result, alike });
+  if (error) reject(new Error(error)); else resolve({ result, alike, count });
 };
 worker.onerror = () => { for (const { reject } of waiting.values()) reject(new Error('The comparison stopped unexpectedly.')); waiting.clear(); };
 
@@ -63,11 +66,13 @@ async function show(next, { keepView = false } = {}) {
   try {
     const [before, after] = keepView && state.pair ? [state.pair.before, state.pair.after] : await frame.load();
     const ignore = areas(frame);
-    const { result, alike } = frame.status ? { result: { status: frame.status, entries: [], ignore } } : await compare(before, after, ignore);
+    const { result, alike, count } = frame.status ? { result: { status: frame.status, entries: [], ignore } } : await compare(before, after, ignore);
     if (mine !== ticket) return;
     state.pair = { before, after, result };
     frame.result = result;
     frame.alike = alike ?? null;
+    frame.count = count;
+    renderFrames();
     renderEntries();
     renderIgnored();
     renderStage();
@@ -86,19 +91,21 @@ hooks.show = show;
 /* The same change in many screenshots. Finding it needs every pair compared, so that runs after the first one is on screen. */
 
 let search = 0;
-async function findAlike() {
+let looking; // settles when the latest search is over
+const findAlike = () => { looking = searchAlike(); };
+async function searchAlike() {
   const mine = ++search;
   const { frames } = state;
   for (const [i, frame] of frames.entries()) {
     if (frame.status || frame.alike !== undefined) continue;
     if (frames.length > 8) $('source').textContent = `${source}. Looking for repeated changes, ${i} of ${frames.length}`;
-    let alike = null;
+    let [alike, count] = [null];
     try {
       const [before, after] = await frame.load();
-      ({ alike } = await compare(before, after, areas(frame)));
+      ({ alike, count } = await compare(before, after, areas(frame)));
     } catch { /* Opening this screenshot says what is wrong with it. */ }
     if (mine !== search) return;
-    frame.alike = alike;
+    Object.assign(frame, { alike, count });
   }
   gatherFrames();
   const changes = countChanges(frames);
@@ -111,11 +118,41 @@ function forgetAlike(list) {
   for (const frame of list) frame.alike = undefined;
 }
 
+/* Decisions of this session. A report or a reload starts a new one. */
+
+let log = [];
+function renderHistory() {
+  const live = log.filter(entry => standing(entry).length);
+  $('historyCount').hidden = !live.length;
+  $('historyCount').textContent = live.length;
+  if (!live.length) { $('history').textContent = 'Nothing decided yet. Every accept and reject is listed here, and can be undone.'; return; }
+  $('history').replaceChildren(...live.map(entry => {
+    const frames = standing(entry);
+    const what = frames.length > 1 ? `${frames.length} screenshots` : frames[0].name.split('/').pop();
+    const open = Object.assign(document.createElement('button'), { type: 'button', title: frames.map(f => f.name).join('\n') });
+    const line = Object.assign(document.createElement('span'), { textContent: what });
+    const small = document.createElement('small');
+    small.append(Object.assign(document.createElement('span'), { className: entry.verdict, textContent: entry.verdict === 'accepted' ? 'Accepted' : 'Rejected' }), ` at ${new Date(entry.at).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' })}`);
+    open.append(line, small);
+    open.onclick = () => { $('historyMenu').hidePopover(); show(state.frames.indexOf(frames[0])); };
+    const undo = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Undo', disabled: busy });
+    undo.setAttribute('aria-label', `Undo: ${entry.verdict} ${what}`);
+    undo.onclick = async () => { await apply(frames, undefined); renderFrames(); renderVerdict(); };
+    const row = document.createElement('li');
+    row.append(open, undo);
+    return row;
+  }));
+}
+$('historyMenu').addEventListener('toggle', event => { if (event.newState === 'open') renderHistory(); });
+
 let source = '';
 async function openFrames(list, from, linkable = false) {
   // An address that names a screenshot from your disk would open the samples for anyone else.
   if (!linkable) history.replaceState(null, '', location.pathname);
   Object.assign(state, { frames: list, linkable });
+  log = [];
+  $('find').value = '';
+  $('show').value = 'all';
   source = from;
   $('source').textContent = source;
   $('reportAll').hidden = list.length < 2;
@@ -149,6 +186,11 @@ async function setAreas(own) {
   findAlike();
 }
 const ignoreArea = region => setAreas([...current().ignore.own, region]);
+hooks.faint = () => {
+  const button = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Set the tolerance to 0 to see them' });
+  button.onclick = () => { $('tolerance').value = 0; $('tolerance').oninput(); $('tolerance').onchange(); };
+  return [button];
+};
 hooks.detail = entry => {
   if (!['changed', 'recolored'].includes(entry.kind)) return [];
   const button = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Always ignore this area' });
@@ -207,8 +249,8 @@ function renderVerdict() {
   $('alikeControl').hidden = !pair || reach < 2;
   $('alikeText').textContent = verdict ? `Undo in all ${reach} with this change` : `All ${reach} with this change`;
   const all = $('alike').checked && reach > 1;
-  $('accept').textContent = all ? `Accept all ${reach}${onDisk ? ' and update baselines' : ''}` : !onDisk ? 'Accept' : { new: 'Accept as baseline', removed: 'Accept and delete baseline' }[status] ?? 'Accept and update baseline';
-  $('reject').textContent = all ? `Reject all ${targets('rejected').length}` : 'Reject';
+  $('acceptText').textContent = all ? `Accept all ${reach}${onDisk ? ' and update baselines' : ''}` : !onDisk ? 'Accept' : { new: 'Accept as baseline', removed: 'Accept and delete baseline' }[status] ?? 'Accept and update baseline';
+  $('rejectText').textContent = all ? `Reject all ${targets('rejected').length}` : 'Reject';
   $('accept').disabled = !pair || busy || (onDisk && !frame.writable);
   $('reject').disabled = !pair || busy;
   $('undo').disabled = $('alike').disabled = busy;
@@ -218,7 +260,9 @@ function renderVerdict() {
   $('next').hidden = !verdict || !open;
   $('stamp').hidden = !verdict;
   $('stamp').className = `stamp ${verdict ?? ''}`;
-  $('stamp').textContent = { accepted: 'Accepted', rejected: 'Rejected' }[verdict] ?? '';
+  const stamp = { accepted: 'Accepted', rejected: 'Rejected' }[verdict] ?? '';
+  if ($('stamp').textContent !== stamp) $('stamp').textContent = stamp;
+  renderHistory();
   const count = kind => frames.filter(f => f.verdict === kind).length;
   const done = verdict && !open && frames.length > 1 ? ` All ${frames.length} decided: ${count('accepted')} accepted, ${count('rejected')} rejected.` : '';
   const many = frame.reach > 1;
@@ -227,7 +271,8 @@ function renderVerdict() {
   $('decision').textContent = verdict
     ? (onDisk && verdict === 'accepted' ? saved : verdict === 'accepted' ? `Change accepted${where}.` : `Change rejected${where}. ${many ? 'The baselines stay as they were' : 'The baseline stays as it was'}.`) + done
     : onDisk ? (frame.writable ? '' : `Cannot update this baseline: ${frame.reason}.`)
-      : 'Decisions made here go into the reports. The CLI can also update baseline files.';
+      : source.startsWith(SAMPLES) ? 'These are samples. Step through the differences, then accept or reject. Or drop two images of your own.'
+        : 'Decisions made here go into the reports. The CLI can also update baseline files.';
 }
 
 /* Decisions */
@@ -240,24 +285,32 @@ async function write(frame, action) {
   } catch { return 'The FrameLedger process is not running, so nothing was written.'; }
 }
 
-let busy = false;
+/** Decide for a list of screenshots, on disk when the CLI serves them. Returns what could not be written. */
+async function apply(list, verdict) {
+  const failed = [];
+  const written = [];
+  busy = true;
+  renderVerdict();
+  for (const frame of list) {
+    const problem = onDisk && (verdict === 'accepted' || frame.verdict === 'accepted') ? await write(frame, verdict ? 'accept' : 'undo') : '';
+    if (problem) { failed.push(`${list.length > 1 ? `${frame.name}: ` : ''}${problem}`); continue; }
+    frame.verdict = verdict;
+    written.push(frame);
+  }
+  record(log, written, verdict);
+  busy = false;
+  $('status').textContent = failed.length > 1 ? `${failed.length} of ${list.length} were not written. ${failed[0]}` : failed[0] ?? '';
+  return failed;
+}
+
 async function decide(verdict) {
   const frame = current();
   const button = verdict ? $(verdict === 'accepted' ? 'accept' : 'reject') : $('undo');
   if (button.disabled || button.hidden) return;
   const list = targets(verdict);
-  const failed = [];
-  busy = true;
-  renderVerdict();
-  for (const target of list) {
-    const problem = onDisk && (verdict === 'accepted' || target.verdict === 'accepted') ? await write(target, verdict ? 'accept' : 'undo') : '';
-    if (problem) failed.push(`${list.length > 1 ? `${target.name}: ` : ''}${problem}`);
-    else target.verdict = verdict;
-  }
-  busy = false;
+  const failed = await apply(list, verdict);
   frame.reach = list.length - failed.length;
   $('alike').checked = false;
-  $('status').textContent = failed.length > 1 ? `${failed.length} of ${list.length} were not written. ${failed[0]}` : failed[0] ?? '';
   renderFrames();
   renderVerdict();
   if (current() !== frame || frame.verdict !== verdict) return;
@@ -278,9 +331,12 @@ document.addEventListener('keydown', event => {
   if (key === 'i') $('ignore').click();
   else if (key === 'g' && !$('alikeControl').hidden) $('alike').click();
   else if (key === 'escape' && $('stage').classList.contains('drawing')) setDrawing(false);
+  else if (key === '?') $('keysDialog').showModal();
   else if (key === 'a') decide('accepted');
   else if (key === 'r') decide('rejected');
 });
+
+$('keys').onclick = () => $('keysDialog').showModal();
 
 /* Opening files */
 
@@ -301,12 +357,15 @@ for (const side of ['before', 'after']) {
   zone.ondrop = event => { event.preventDefault(); zone.classList.remove('over'); setFile(side, event.dataTransfer.files[0]); };
 }
 
+/** "after" and "actual" come first in the alphabet, but not in time. */
+const isBefore = file => /before|expected|baseline|previous|\bold\b/i.test(file.name);
+
 /** Images dropped or pasted anywhere fill the empty sides, before first. */
 function take(files) {
   const images = [...files].filter(file => file.type.startsWith('image/'));
   if (!images.length) return;
   if (!dialog.open) $('open').click();
-  if (images.length > 1) { picked.before = picked.after = undefined; images.sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true })); }
+  if (images.length > 1) { picked.before = picked.after = undefined; images.sort((a, b) => isBefore(b) - isBefore(a) || a.name.localeCompare(b.name, 'en', { numeric: true })); }
   for (const file of images.slice(0, 2)) setFile(picked.before ? 'after' : 'before', file);
 }
 addEventListener('dragover', event => { event.preventDefault(); if (!dialog.open && event.dataTransfer.types.includes('Files')) document.body.classList.add('dropping'); });
@@ -338,7 +397,7 @@ $('folder').onchange = event => {
   dialog.close();
   openFrames(list, `${list.length} failed screenshot${list.length === 1 ? '' : 's'}`);
 };
-$('openSamples').onclick = () => { onDisk = false; dialog.close(); openFrames(samples.map(s => ({ ...s })), 'Sample screenshots', true); };
+$('openSamples').onclick = () => { onDisk = false; dialog.close(); openFrames(samples.map(s => ({ ...s })), SAMPLES, true); };
 
 /* Export */
 
@@ -358,6 +417,7 @@ const exporters = {
   report: () => saveReport(current().name, [reportFrame(current(), state.pair.before, state.pair.after)], `${stem()}-report.html`),
   async reportAll() {
     const frames = [];
+    await looking; // The report groups and orders screenshots by what the search finds.
     for (const frame of state.frames) {
       $('status').textContent = `Adding ${frames.length + 1} of ${state.frames.length}…`;
       frames.push(reportFrame(frame, ...await frame.load()));
@@ -427,4 +487,4 @@ if (review?.length) {
   onDisk = true;
   const load = async path => { const r = await fetch(path); if (!r.ok) throw new Error('This screenshot is no longer on disk.'); return toCanvas(await r.blob()); };
   await openFrames(review.map(({ accepted, ...frame }, id) => ({ ...frame, id, verdict: accepted ? 'accepted' : undefined, load: () => Promise.all([frame.status === 'new' ? null : load(`/api/frames/${id}/before`), frame.status === 'removed' ? null : load(`/api/frames/${id}/after`)]) })), 'Baselines on this computer', true);
-} else await openFrames(samples.map(s => ({ ...s })), 'Sample screenshots', true);
+} else await openFrames(samples.map(s => ({ ...s })), SAMPLES, true);

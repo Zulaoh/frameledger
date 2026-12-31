@@ -73,6 +73,30 @@ async function studio(context) {
   await page.getByRole('checkbox', { name: 'Undo in all 3 with this change' }).check();
   await page.getByRole('button', { name: 'Undo decision' }).click();
   await page.getByText('2 of 6 decided').waitFor();
+  // The list can be narrowed, and the keys walk what is listed.
+  await page.keyboard.press('/');
+  await page.keyboard.type('png us');
+  assert.equal(await page.locator('#frames [data-name]').count(), 2, 'the match and the open screenshot');
+  await page.keyboard.press('Escape');
+  await page.getByRole('combobox', { name: 'Show' }).selectOption('rejected');
+  assert.equal(await page.locator('#frames [data-name]').count(), 2);
+  await page.getByRole('combobox', { name: 'Show' }).selectOption('all');
+  await page.locator('#stage').focus();
+  // Every decision of the session can be taken back, not only the last one.
+  await page.getByRole('button', { name: 'History' }).click();
+  assert.equal(await page.locator('#history li').count(), 2);
+  await page.getByRole('button', { name: 'Undo: accepted ferry-timetable.png' }).click();
+  await page.getByText('1 of 6 decided').waitFor();
+  await page.locator('#history button').first().click();
+  await page.getByText('88 rows added').waitFor();
+  await page.keyboard.press('k');
+  await page.getByText('48 rows removed').waitFor();
+  await page.keyboard.press('a');
+  await page.getByText('2 of 6 decided').waitFor();
+  await page.keyboard.press('j');
+  await page.getByText('88 rows added').waitFor();
+  await page.keyboard.press('j');
+  await page.getByRole('checkbox', { name: 'All 3 with this change' }).waitFor();
   await page.keyboard.press('j');
   await page.getByRole('button', { name: 'Reject', exact: true }).click(); // A decision of its own is kept when the others are accepted.
   await page.getByText('3 of 6 decided').waitFor();
@@ -116,6 +140,28 @@ async function studio(context) {
   await page.getByRole('button', { name: /^Stop ignoring/ }).click();
   await page.locator('#ignoredPanel').waitFor({ state: 'hidden' });
 
+  // Zoom goes both ways, keeps the difference in sight and comes back to fit.
+  const width = async () => (await page.locator('.aligned canvas').first().boundingBox()).width;
+  const fitted = await width();
+  assert.ok(fitted <= 880, 'fitting never enlarges');
+  await page.getByRole('button', { name: 'Zoom in' }).click();
+  assert.ok(await width() > fitted);
+  await page.keyboard.press('0');
+  assert.ok(Math.abs(await width() - fitted) < 1);
+  await page.locator('#zoom').click();
+  assert.equal(Math.round(await width()), 880);
+  await entries.nth(2).click();
+  await page.waitForFunction(() => { const [patch, stage] = [document.querySelectorAll('.patch.on')[1], document.querySelector('#stage')].map(e => e.getBoundingClientRect()); return patch.right > stage.left && patch.left < stage.right && patch.bottom > stage.top && patch.top < stage.bottom; });
+  await page.locator('#zoom').click();
+  await page.keyboard.press('[');
+  await page.locator('#list').waitFor({ state: 'hidden' });
+  await page.keyboard.press('[');
+  await page.locator('#list').waitFor();
+  await page.keyboard.press('?');
+  await page.getByRole('heading', { name: 'Keyboard shortcuts' }).waitFor();
+  await accessible(page);
+  await page.keyboard.press('Escape');
+
   await page.getByRole('button', { name: 'Wipe' }).click();
   await page.getByRole('slider', { name: /divider/ }).press('ArrowRight');
   await page.getByRole('button', { name: 'Marks' }).click();
@@ -154,6 +200,18 @@ async function studio(context) {
   await page.getByText('#ff0000 became #0000ff').waitFor();
   assert.doesNotMatch(page.url(), /#/, 'the address does not promise files only this page has');
 
+  // A change too small for the tolerance is mentioned, and one click shows it.
+  await page.evaluate(async () => {
+    const image = shade => new Promise(done => { const c = document.createElement('canvas'); c.width = c.height = 40; const g = c.getContext('2d'); g.fillStyle = shade; g.fillRect(0, 0, 40, 40); c.toBlob(done); });
+    const dataTransfer = new DataTransfer();
+    for (const [name, shade] of [['home-actual.png', '#696969'], ['home-expected.png', '#646464']]) dataTransfer.items.add(new File([await image(shade)], name, { type: 'image/png' }));
+    document.body.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
+  });
+  await page.getByRole('button', { name: 'Compare' }).click();
+  await page.getByText('1,600 pixels differ by up to 5').waitFor();
+  await page.getByRole('button', { name: 'Set the tolerance to 0 to see them' }).click();
+  await page.getByText('#646464 became #696969').waitFor();
+
   await page.getByRole('button', { name: 'Open images' }).click();
   await page.locator('#beforeFile').setInputFiles({ name: 'broken.png', mimeType: 'image/png', buffer: Buffer.from('not an image') });
   await page.locator('#afterFile').setInputFiles({ name: 'broken.png', mimeType: 'image/png', buffer: Buffer.from('not an image') });
@@ -188,7 +246,8 @@ async function report(context, path) {
   await page.getByText('1 of 3', { exact: true }).waitFor();
   await page.keyboard.press('3');
   await page.locator('.marks canvas').nth(1).waitFor();
-  await page.keyboard.press('j');
+  // By name: an area ignored earlier can have put the group beside the checkout.
+  await page.locator('#frames [data-name="ferry-timetable.png"] button').click();
   await page.getByText('48 rows removed').waitFor();
   await page.reload();
   await page.getByText('48 rows removed').waitFor(); // The address remembers the screenshot.
@@ -282,8 +341,7 @@ async function urlCommands() {
 
 try {
   await Promise.all([studio(context), playwrightProject(), manyPages(), urlCommands()]);
-  await studioIn(firefox);
-  await studioIn(webkit);
+  await Promise.all([studioIn(firefox), studioIn(webkit)]);
   console.log('Studio in three browsers, accessibility, Playwright review with accept and undo, one decision for the same change in WebP baselines, and URL commands passed.');
 } catch (error) {
   console.error(error); // Before the cleanup, which can fail while a sibling check still runs.

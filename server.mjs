@@ -8,7 +8,7 @@ import { acceptFrame, undoFrame } from './review.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const files = new Set(['index.html', 'styles.css', 'favicon.svg', 'app.mjs', 'stage.mjs', 'samples.mjs', 'worker.mjs',
-  'viewer.mjs', 'compare.mjs', 'align.mjs', 'report.mjs', 'report-page.mjs', 'history.mjs']);
+  'viewer.mjs', 'session.mjs', 'compare.mjs', 'align.mjs', 'report.mjs', 'report-page.mjs', 'history.mjs']);
 const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml' };
 
 async function readJson(req) {

@@ -17,15 +17,21 @@
 </head>
 <body>
 <header class="bar">
-  <h1><img src="./favicon.svg" alt="" width="26" height="26">FrameLedger</h1>
+  <h1><img src="./favicon.svg" alt="" width="24" height="24">FrameLedger</h1>
   <p id="source"></p>
-  <button type="button" id="open" class="solid">Open images</button>
+  <button type="button" popovertarget="historyMenu" id="historyButton">History<span id="historyCount" class="count" hidden></span></button>
   <button type="button" popovertarget="savedMenu" id="savedButton">Saved</button>
   <button type="button" popovertarget="exportMenu" id="exportButton">Export</button>
-  <button type="button" id="theme" class="icon" aria-label="Switch between light and dark"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 3a7 7 0 0 1 0 14z" fill="currentColor"/></svg></button>
+  <button type="button" id="open" class="solid">Open images</button>
+  <button type="button" id="keys" class="icon" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)" data-icon="keyboard"></button>
+  <button type="button" id="theme" class="icon" aria-label="Switch between light and dark" title="Light or dark" data-icon="theme"></button>
   <a class="icon" href="https://github.com/Zulaoh/frameledger">Source</a>
 </header>
 
+<div id="historyMenu" popover class="menu wide">
+  <h2>Decisions in this session</h2>
+  <ol id="history"></ol>
+</div>
 <div id="savedMenu" popover class="menu">
   <button type="button" id="save">Save this comparison</button>
   <ul id="saved"></ul>
@@ -38,45 +44,37 @@
   <button type="button" data-export="markdown">Copy Markdown summary</button>
 </div>
 
-<main>
-  <aside aria-label="Ledger">
-    <section class="frames" aria-labelledby="framesTitle">
-      <h2 id="framesTitle">Screenshots <small id="frameCount"></small></h2>
-      <div id="progress" class="progress" aria-hidden="true"></div>
-      <ol id="frames"></ol>
-    </section>
-    <section class="entries" aria-labelledby="entriesTitle">
-      <h2 id="entriesTitle">What changed</h2>
-      <p id="summary" aria-live="polite"></p>
-      <ol id="entries"></ol>
-    </section>
-    <section class="ignored" id="ignoredPanel" aria-labelledby="ignoredTitle" hidden>
-      <h2 id="ignoredTitle">Ignored areas</h2>
-      <ul id="ignored"></ul>
-    </section>
-    <div class="tolerance">
-      <label for="tolerance">Color tolerance</label><output id="toleranceValue" for="tolerance">16</output>
-      <input id="tolerance" type="range" min="0" max="255" value="16" aria-describedby="toleranceHint">
-      <p id="toleranceHint">Raise it to ignore antialiasing and compression noise.</p>
+<main id="main">
+  <aside id="list" class="list" aria-labelledby="framesTitle">
+    <h2 id="framesTitle">Screenshots <small id="frameCount"></small></h2>
+    <div id="progress" class="progress" aria-hidden="true"></div>
+    <div id="finder" class="finder">
+      <span data-icon="search"></span>
+      <input id="find" type="search" placeholder="Find by name" aria-label="Find screenshots by name" aria-keyshortcuts="/" autocomplete="off" spellcheck="false">
+      <select id="show" aria-label="Show"><option value="all">All</option><option value="open">To decide</option><option value="accepted">Accepted</option><option value="rejected">Rejected</option></select>
     </div>
+    <ol id="frames"></ol>
+    <p id="noFrames" class="none" hidden>No other screenshot matches.</p>
   </aside>
 
   <section id="desk" class="desk" aria-label="Comparison">
     <div class="tools">
+      <button type="button" id="listToggle" class="icon panel" aria-label="Screenshot list" title="Screenshot list ([)" aria-pressed="true" aria-controls="list" data-icon="left"></button>
       <div class="switch" role="group" aria-label="View">
-        <button type="button" data-view="aligned" aria-pressed="true">Aligned</button>
-        <button type="button" data-view="wipe" aria-pressed="false">Wipe</button>
-        <button type="button" data-view="marks" aria-pressed="false">Marks</button>
+        <i id="thumb" aria-hidden="true"></i>
+        <button type="button" data-view="aligned" aria-pressed="true" title="Both images, matching rows joined (1)">Aligned</button>
+        <button type="button" data-view="wipe" aria-pressed="false" title="One over the other, with a divider (2)">Wipe</button>
+        <button type="button" data-view="marks" aria-pressed="false" title="Differences painted on the new image (3)">Marks</button>
       </div>
       <label id="followControl" hidden><input type="checkbox" id="follow" checked> Follow moved rows</label>
       <p id="status" role="status"></p>
-      <div id="stepper" class="stepper" role="group" aria-label="Differences">
-        <button type="button" id="previousEntry" aria-label="Previous difference" aria-keyshortcuts="p"><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="m5 12 5-5 5 5"/></svg></button>
-        <output id="entryCount">0 of 0</output>
-        <button type="button" id="nextEntry" aria-label="Next difference" aria-keyshortcuts="n"><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="m5 8 5 5 5-5"/></svg></button>
-      </div>
       <button type="button" id="ignore" aria-pressed="false" aria-keyshortcuts="i">Ignore an area</button>
-      <button type="button" id="zoom" aria-pressed="false">Actual size</button>
+      <div class="cluster" role="group" aria-label="Zoom">
+        <button type="button" id="zoomOut" aria-label="Zoom out" title="Zoom out (-)" data-icon="minus"></button>
+        <button type="button" id="zoom" title="Fit or actual size (0)">Fit</button>
+        <button type="button" id="zoomIn" aria-label="Zoom in" title="Zoom in (+)" data-icon="plus"></button>
+      </div>
+      <button type="button" id="detailToggle" class="icon panel" aria-label="Details" title="Details (])" aria-pressed="true" aria-controls="detail" data-icon="right"></button>
     </div>
     <div class="viewport">
       <div id="stage" class="stage" tabindex="0" role="region" aria-label="Screenshots"></div>
@@ -88,12 +86,51 @@
       <label id="alikeControl" hidden><input type="checkbox" id="alike" aria-keyshortcuts="g"> <span id="alikeText"></span></label>
       <button type="button" id="undo" hidden>Undo decision</button>
       <button type="button" id="next" class="solid" hidden>Next screenshot</button>
-      <button type="button" id="reject" aria-keyshortcuts="r">Reject</button>
-      <button type="button" id="accept" class="solid" aria-keyshortcuts="a">Accept</button>
+      <button type="button" id="reject" aria-keyshortcuts="r"><span id="rejectText">Reject</span><kbd aria-hidden="true">R</kbd></button>
+      <button type="button" id="accept" class="solid" aria-keyshortcuts="a"><span id="acceptText">Accept</span><kbd aria-hidden="true">A</kbd></button>
     </div>
-    <p class="keys"><span><kbd>J</kbd> <kbd>K</kbd> screenshots</span> <span><kbd>N</kbd> <kbd>P</kbd> differences</span> <span><kbd>A</kbd> accept</span> <span><kbd>R</kbd> reject</span> <span><kbd>G</kbd> all alike</span> <span><kbd>I</kbd> ignore</span> <span><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> views</span></p>
   </section>
+
+  <aside id="detail" class="details" aria-labelledby="entriesTitle">
+    <div class="heading">
+      <h2 id="entriesTitle">What changed</h2>
+      <div id="stepper" class="cluster" role="group" aria-label="Differences">
+        <button type="button" id="previousEntry" aria-label="Previous difference" title="Previous difference (P)" aria-keyshortcuts="p" data-icon="up"></button>
+        <output id="entryCount">0 of 0</output>
+        <button type="button" id="nextEntry" aria-label="Next difference" title="Next difference (N)" aria-keyshortcuts="n" data-icon="down"></button>
+      </div>
+    </div>
+    <div id="summary" aria-live="polite"></div>
+    <ol id="entries"></ol>
+    <section class="ignored" id="ignoredPanel" aria-labelledby="ignoredTitle" hidden>
+      <h2 id="ignoredTitle">Ignored areas</h2>
+      <ul id="ignored"></ul>
+    </section>
+    <div class="tolerance">
+      <label for="tolerance">Color tolerance</label><output id="toleranceValue" for="tolerance">16</output>
+      <input id="tolerance" type="range" min="0" max="255" value="16" aria-describedby="toleranceHint">
+      <p id="toleranceHint">Raise it to skip antialiasing and compression noise.</p>
+    </div>
+  </aside>
 </main>
+
+<dialog id="keysDialog" aria-labelledby="keysTitle">
+  <h2 id="keysTitle">Keyboard shortcuts</h2>
+  <dl class="shortcuts">
+    <div><dt><kbd>J</kbd> <kbd>K</kbd></dt><dd>Next and previous screenshot</dd></div>
+    <div><dt><kbd>N</kbd> <kbd>P</kbd></dt><dd>Next and previous difference</dd></div>
+    <div><dt><kbd>A</kbd></dt><dd>Accept</dd></div>
+    <div><dt><kbd>R</kbd></dt><dd>Reject</dd></div>
+    <div><dt><kbd>G</kbd></dt><dd>Include all with the same change</dd></div>
+    <div><dt><kbd>I</kbd></dt><dd>Draw an area to ignore</dd></div>
+    <div><dt><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></dt><dd>Aligned, Wipe, Marks</dd></div>
+    <div><dt><kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd></dt><dd>Zoom in, out, and back to fit</dd></div>
+    <div><dt><kbd>/</kbd></dt><dd>Find a screenshot</dd></div>
+    <div><dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Hide the list or the details</dd></div>
+  </dl>
+  <p>Ctrl and the mouse wheel zoom at the pointer.</p>
+  <div class="actions"><button type="button" onclick="this.closest('dialog').close()">Close</button></div>
+</dialog>
 
 <dialog id="openDialog" aria-labelledby="openTitle">
   <form id="openForm">

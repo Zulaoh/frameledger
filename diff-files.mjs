@@ -30,7 +30,7 @@ export async function reportFrames(path, title, frames, tolerance, regions) {
       const { mask, flatMask, runs, ...numbers } = diff.result;
       [result, alike] = [numbers, diff.alike ?? undefined];
     }
-    compared.push({ name, status, alike, tolerance, ignore, result, before: a ? dataUrl(a) : undefined, after: b ? dataUrl(b) : undefined });
+    compared.push({ name, status, alike, count: status ? undefined : result.entries.length, tolerance, ignore, result, before: a ? dataUrl(a) : undefined, after: b ? dataUrl(b) : undefined });
   }
   const sorted = gather(compared);
   await writeReport(path, title, sorted);
@@ -41,4 +41,4 @@ export async function writeReport(path, title, frames) {
   await writeFile(path, buildReport({ title, frames, parts: await loadParts(name => readFile(new URL(name, import.meta.url), 'utf8')) }));
 }
 export const reportOne = (path, name, before, after, result) =>
-  writeReport(path, name, [{ name, tolerance: result.tolerance, ignore: result.ignore, result, before: dataUrl(before), after: dataUrl(after) }]);
+  writeReport(path, name, [{ name, count: result.entries.length, tolerance: result.tolerance, ignore: result.ignore, result, before: dataUrl(before), after: dataUrl(after) }]);

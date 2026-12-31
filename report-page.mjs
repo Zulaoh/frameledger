@@ -1,5 +1,5 @@
 // The script of a standalone report. report.mjs puts it in the page after the modules it uses.
-import { compareImages } from './compare.mjs';
+import { compareImages, countChanges } from './compare.mjs';
 import { $, hooks, linkedIndex, renderEntries, renderFrames, renderStage, showMessage, state } from './viewer.mjs';
 
 async function draw(source) {
@@ -12,9 +12,9 @@ async function draw(source) {
 }
 const pixels = canvas => canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
 
-let shown = 0;
+let latest = 0;
 hooks.show = async index => {
-  const mine = ++shown;
+  const mine = ++latest;
   const frame = state.frames[index];
   Object.assign(state, { index, selected: -1 });
   renderFrames();
@@ -22,7 +22,7 @@ hooks.show = async index => {
   try {
     const [before, after] = await Promise.all([draw(frame.before), draw(frame.after)]);
     await new Promise(done => setTimeout(done)); // Let the busy bar appear before the comparison blocks the page.
-    if (mine !== shown) return;
+    if (mine !== latest) return;
     frame.result ??= frame.status ? { status: frame.status, entries: [], ignore: [] } : compareImages(pixels(before), pixels(after), frame.tolerance, frame.ignore);
     state.pair = { before, after, result: frame.result };
     renderEntries();
@@ -30,9 +30,13 @@ hooks.show = async index => {
     $('stage').scrollTop = 0;
     const areas = frame.result.ignore.length;
     $('note').textContent = frame.status ? '' : `Color tolerance ${frame.tolerance}.${areas ? ` ${areas} ignored area${areas === 1 ? '' : 's'}.` : ''}`;
-  } catch { if (mine === shown) showMessage('This image could not be read. The report file may be incomplete.'); }
+  } catch { if (mine === latest) showMessage('This image could not be read. The report file may be incomplete.'); }
   $('desk').removeAttribute('aria-busy');
 };
 
 Object.assign(state, { frames: JSON.parse($('data').textContent), linkable: true });
+const { frames } = state;
+const parts = [countChanges(frames) < frames.length && `${countChanges(frames)} different changes`,
+  ...['accepted', 'rejected'].map(verdict => { const count = frames.filter(frame => frame.verdict === verdict).length; return count && `${count} ${verdict}`; })].filter(Boolean);
+if (parts.length) $('source').append(`: ${parts.join(', ')}`);
 hooks.show(linkedIndex());
