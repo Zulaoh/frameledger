@@ -26,7 +26,7 @@ async function project(t, files) {
   }
   return dir;
 }
-const run = (...args) => new Promise(done => execFile(process.execPath, [cli.pathname.replace(/^\/([A-Z]:)/i, '$1'), ...args], (error, stdout, stderr) => done({ code: error?.code ?? 0, stdout, stderr })));
+const run = (...args) => new Promise(done => execFile(process.execPath, [fileURLToPath(cli), ...args], (error, stdout, stderr) => done({ code: error?.code ?? 0, stdout, stderr })));
 
 test('Playwright results lead back to the baseline, once per retry', async t => {
   const dir = await project(t, {
