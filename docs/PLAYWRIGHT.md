@@ -5,14 +5,43 @@ FrameLedger does not replace `toHaveScreenshot`. Playwright still takes the scre
 ## On your machine
 
 ```sh
-npx playwright test          # writes x-expected.png and x-actual.png to test-results/
-npx frameledger review       # opens a local page with every failed pair
-npx playwright test          # passes for the ones you accepted
+npx playwright test             # writes x-expected.png and x-actual.png to test-results/
+npx frameledger review --open   # a local page with every failed pair
+npx playwright test             # passes for the ones you accepted
 ```
 
 If your config sets another `outputDir`, name it: `npx frameledger review path/to/results`.
 
 Run the review before the next test run. Playwright clears the results folder each time.
+
+You do not need to change `playwright.config`. If you have none yet, this is enough to start:
+
+```js
+import { defineConfig } from '@playwright/test';
+
+export default defineConfig({
+  use: { viewport: { width: 1280, height: 720 } },
+  expect: { toHaveScreenshot: { animations: 'disabled' } },
+});
+```
+
+```js
+import { test, expect } from '@playwright/test';
+
+test('checkout', async ({ page }) => {
+  await page.goto('http://localhost:3000/checkout');
+  await expect(page).toHaveScreenshot('checkout.png', { fullPage: true });
+});
+```
+
+`fullPage: true` is where aligned rows help most: a change at the top moves everything below it.
+
+### When nothing is listed
+
+| Message | What to do |
+| --- | --- |
+| There is no test-results folder here | Start the command in the folder with `package.json`, or name the folder: `npx frameledger review path/to/results` |
+| No failed screenshots found | Every screenshot passed, or the tests ran again since. Run them once more and review before the next run |
 
 When one edit fails many tests, the screenshots with exactly the same change are listed together. Press <kbd>G</kbd> to decide for all of them at once. Those that changed in any other way stay apart.
 
@@ -78,7 +107,7 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps
       - run: npx playwright test
-      - uses: Zulaoh/frameledger@v2.4.0
+      - uses: Zulaoh/frameledger@v2.5.0
         if: ${{ !cancelled() }}
 ```
 

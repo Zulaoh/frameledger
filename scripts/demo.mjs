@@ -14,7 +14,7 @@ await new Promise(done => server.listen(0, '127.0.0.1', done));
 const browser = await chromium.launch({ channel: process.env.FRAMELEDGER_CHANNEL });
 try {
   await mkdir(docs, { recursive: true });
-  const page = await browser.newPage({ viewport: { width: 1120, height: 700 }, colorScheme: 'light' });
+  const page = await browser.newPage({ viewport: { width: 1200, height: 720 }, colorScheme: 'light' });
   await page.goto(`http://127.0.0.1:${server.address().port}`);
   await page.getByText('64 rows added').waitFor();
 
@@ -63,7 +63,7 @@ try {
   await page.setViewportSize({ width: 1280, height: 720 });
   await settle();
   await page.screenshot({ path: file('same-change.png') });
-  await page.setViewportSize({ width: 1120, height: 700 });
+  await page.setViewportSize({ width: 1200, height: 720 });
   await page.keyboard.press('a');
   await settle();
   await frame(2200);

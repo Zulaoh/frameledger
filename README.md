@@ -8,7 +8,7 @@
 
 ## The problem
 
-Playwright, and most screenshot tests, compare pixels position by position. That has two costs:
+Playwright, and most screenshot tests, compare pixels position by position. That has three costs:
 
 - **Small insertions look like total rewrites.** A 64-pixel notice moves the rest of the page, and the diff image can no longer show you the button that also changed color.
 - **Updating is all or nothing.** `--update-snapshots` rewrites every baseline in the run. There is no built-in step for accepting one image and rejecting the next.
@@ -21,12 +21,12 @@ FrameLedger gives you a list of real changes, puts screenshots with the same cha
 Requires Node.js 22 or newer.
 
 ```sh
-npm install --save-dev https://github.com/Zulaoh/frameledger/archive/refs/tags/v2.4.0.tar.gz
+npm install --save-dev https://github.com/Zulaoh/frameledger/archive/refs/tags/v2.5.0.tar.gz
 npx playwright test
-npx frameledger review
+npx frameledger review --open
 ```
 
-Open the printed address. For each failed screenshot, press <kbd>A</kbd> to accept it and overwrite its baseline, or <kbd>R</kbd> to leave the baseline alone. **Undo decision** puts the old file back while the process is running.
+For each failed screenshot, press <kbd>A</kbd> to accept it and overwrite its baseline, or <kbd>R</kbd> to leave the baseline alone. **Undo decision** puts the old file back while the process is running, and **History** lists every decision of the session so you can undo any of them.
 
 A baseline is only written when it can be identified with certainty: FrameLedger looks for the one project file whose bytes match the expected image. If several match, or the file changed since the run, it says so and writes nothing.
 
@@ -68,7 +68,7 @@ permissions:
 steps:
   # checkout, setup-node and the installation of your project go here
   - run: npx playwright test
-  - uses: Zulaoh/frameledger@v2.4.0
+  - uses: Zulaoh/frameledger@v2.5.0
     if: ${{ !cancelled() }}
 ```
 
@@ -108,7 +108,9 @@ The exit code is 0 when the images match, 1 when they differ and 2 on errors. Ad
 - **Aligned** joins matching rows with ribbons, so you can see where each block went.
 - **Wipe** puts one image over the other with a draggable divider.
 - **Marks** paints the differences. Switch off *Follow moved rows* to see what a plain pixel diff would show.
-- **Every entry opens enlarged**, before and after, because a 9-pixel edit cannot be judged at page scale. <kbd>N</kbd> and <kbd>P</kbd> walk through them, and a strip beside the scrollbar maps the whole page.
+- **Zoom** from 10% to 800%, with the buttons, <kbd>+</kbd> and <kbd>-</kbd>, or Ctrl and the mouse wheel. It stays as you set it for the next screenshot.
+- **Find and filter** with <kbd>/</kbd>: by name, or only what is still to decide. <kbd>J</kbd> and <kbd>K</kbd> then walk through what is listed.
+- **Every entry opens enlarged**, before and after, with its coordinates and size, because a 9-pixel edit cannot be judged at page scale. <kbd>N</kbd> and <kbd>P</kbd> walk through them, and a strip beside the scrollbar maps the whole page.
 - **Same change** groups the screenshots that need only one decision.
 - **Ignored areas** hide dates and avatars. Drag over one, and it keeps following its rows when the page moves. They are saved in `frameledger.json`.
 - **Point at an entry** to light up its place on the page, or at the page to find its entry.
@@ -116,7 +118,7 @@ The exit code is 0 when the images match, 1 when they differ and 2 on errors. Ad
 - **Export** produces an HTML report, a marked PNG, or a Markdown table for a pull request.
 - **Saved** keeps comparisons in this browser.
 
-It follows your system theme, works from the keyboard, and respects reduced motion.
+It follows your system theme, works from the keyboard (<kbd>?</kbd> lists the keys), and respects reduced motion.
 
 <details>
 <summary>Dark theme and phone layout</summary>
@@ -134,6 +136,7 @@ It follows your system theme, works from the keyboard, and respects reduced moti
 3. On tall pages, streaks of rows that occur once in each image split the problem into small ones (the idea behind patience diff).
 4. A sequence alignment with affine gap costs (Gotoh) pairs the remaining rows. One long gap is cheaper than many short ones, so an inserted block stays one entry.
 5. Paired rows are compared pixel by pixel, and nearby differences are grouped into regions.
+6. A region whose pixels turn up unchanged in another place is reported once, as a block that moved.
 
 To find the same change in other screenshots, each entry becomes a key made of its kind, place and pixels. Moved rows are left out, because the rows added or removed above them explain the move. Equal keys mean equal changes.
 
@@ -141,18 +144,20 @@ If alignment barely explains more than positions do, FrameLedger falls back to c
 
 Median time for one 1280-pixel-wide pair, with a 64-row insertion and one edit, on a 2019 Core i3-9100F with Node.js 26. Run `npm run bench` for your own numbers.
 
-| Height | 2.0 | 2.1 |
+| Height | 2.4 | 2.5 |
 | ---: | ---: | ---: |
-| 1,000 px | 94 ms | 91 ms |
-| 3,000 px | 503 ms | 164 ms |
-| 7,000 px | 2,416 ms | 365 ms |
-| 12,000 px | not aligned | 644 ms |
-| 15,000 px | not aligned | 772 ms |
+| 1,000 px | 97 ms | 63 ms |
+| 3,000 px | 164 ms | 83 ms |
+| 7,000 px | 373 ms | 165 ms |
+| 12,000 px | 667 ms | 285 ms |
+| 15,000 px | 782 ms | 385 ms |
+
+The worst case is two pages without a single row in common: 3 seconds at 7,000 px and 6 seconds at 9,900 px on the same computer. The studio does this in the background.
 
 | File | Role |
 | --- | --- |
 | `align.mjs`, `compare.mjs` | The engine. Pure functions, shared by browser and CLI |
-| `viewer.mjs`, `stage.mjs` | What the studio and the report share: lists, views, keyboard |
+| `viewer.mjs`, `stage.mjs`, `session.mjs` | What the studio and the report share: lists, views, keyboard, filter and decisions |
 | `app.mjs`, `worker.mjs` | The studio: decisions, ignored areas, files, background comparison |
 | `report.mjs`, `report-page.mjs` | The standalone report |
 | `cli.mjs`, `review.mjs`, `config.mjs`, `server.mjs` | Commands, baseline lookup, ignored areas, local server |
@@ -163,11 +168,11 @@ There is no build step. The CLI has two runtime dependencies: [pngjs](https://gi
 
 ## Limits
 
-- Only vertical movement is detected. A block that moves sideways shows up as edited.
+- A block that moves sideways is recognized when it stands on a plain background and its pixels did not change. If it also changed, or sits on a picture, it shows up as edited.
 - The CLI reads PNG and WebP. The studio also reads JPEG, up to 20 million pixels.
 - Grouping is strict. If the same header is rendered with one different pixel, or in windows of different widths, those screenshots stay in separate groups.
 - To group screenshots, the studio compares every pair in the background. In a long run the groups appear after a moment.
-- When more than about 7,000 rows in a stretch have nothing in common, comparison falls back to positions and says so.
+- When more than about 10,000 rows in a stretch have nothing in common, comparison falls back to positions and says so.
 - Browsers round fractional heights, so a long page can show one-row shifts between blocks. They are listed as they are.
 - Text rendered on different operating systems differs in antialiasing. Raise the tolerance, or capture baselines on the machine that runs the tests.
 
@@ -189,7 +194,7 @@ npm run docs:media                     # record the images and the report on thi
 
 Something looks wrong or is missing? [Open an issue](https://github.com/Zulaoh/frameledger/issues/new/choose). A pair of screenshots that FrameLedger describes badly is the most useful report.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md), [ROADMAP.md](ROADMAP.md) and [CHANGELOG.md](CHANGELOG.md). Design references are listed in [docs/REFERENCES.md](docs/REFERENCES.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md), [ROADMAP.md](ROADMAP.md) and [CHANGELOG.md](CHANGELOG.md). The reasons behind the interface are in [DESIGN.md](DESIGN.md), and the sources in [docs/REFERENCES.md](docs/REFERENCES.md).
 
 ## License
 

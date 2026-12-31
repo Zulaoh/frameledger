@@ -2,6 +2,33 @@
 
 This project follows [semantic versioning](https://semver.org/).
 
+## 2.5.0
+
+### Added
+- A redesigned studio, and the same design in the report. The images get more room, both panels fold away with <kbd>[</kbd> and <kbd>]</kbd>, and marks are outlines, so they no longer tint the screenshot. The reasons are written down in [DESIGN.md](https://github.com/Zulaoh/frameledger/blob/main/DESIGN.md).
+- Zoom from 10% to 800%, at the pointer with Ctrl and the mouse wheel. It replaces the "Actual size" checkbox.
+- Search and a filter for the list of screenshots, in the studio and in the report.
+- **History**: every decision of the session, each with its own undo.
+- Blocks that moved. A block on a plain background that turns up unchanged in another place is one entry, "40 × 16 px block moved right 12 px", instead of one or two edits.
+- A comparison without entries says so when pixels do differ below the tolerance, and by how much.
+- Position and size of each entry, a list of keyboard shortcuts under <kbd>?</kbd>, and the number of differences beside each screenshot.
+- `review --open` opens the page in your browser.
+- The pull request comment starts with a summary of the kinds of change when there are several.
+
+### Changed
+- Comparing is about twice as fast on tall pages: 165 ms instead of 373 ms for a 7,000-pixel pair on the test machine.
+- Pages with up to about 10,000 rows and nothing in common are aligned. The limit was 7,000.
+- `review` and `report` explain what to do when there is no results folder or no failed screenshot. A folder that does not exist is an error.
+- Fitting an image to the window no longer enlarges it.
+
+### Fixed
+- A report exported while the studio was still looking for repeated changes could list them without their group.
+- Dropping `before.png` and `after.png`, or `expected` and `actual`, together put them on the wrong sides.
+
+### Compatibility
+- `diff --json` can contain a new `kind`, `shifted`, with `ax`, `ay`, `dx` and `dy`. Scripts that handle every kind by name need a case for it. Such a block was `changed`, `added` or `removed` before.
+- Commands, `frameledger.json` and saved comparisons work as before.
+
 ## 2.4.0
 
 ### Added

@@ -22,4 +22,7 @@ Pages read while planning each version, and what each one changed. No assets or 
 | [Playwright release notes](https://playwright.dev/docs/release-notes) | WebP baselines |
 | [FLIP technique](https://aerotwist.com/blog/flip-your-animations/) | Moving both images between views with transforms only |
 | [React Bits](https://www.reactbits.dev), [21st.dev](https://21st.dev) and [Uiverse](https://uiverse.io) | Looked at for interaction ideas. The studio stays without a framework, so nothing was taken |
+| [UI Skills](https://www.ui-skills.com), with [improve-animations](https://github.com/emilkowalski/skills) by Emil Kowalski (MIT) and better-ui by Jakub Krehel | Read, not installed. No motion for repeated keyboard actions, short durations with a strong ease-out, hover only where a device can hover, and a neutral outline on images |
+| [DialKit](https://dialkit.dev) | Considered for tuning motion. It would have been a development dependency for a handful of values, so the browser's own tools were used |
+| [Vanta](https://vanta.supply), [Bencho](https://bencho.dev) and [Refero Styles](https://styles.refero.design) | Looked at for density and for how a design is written down as rules. No components, layouts or assets were taken |
 | [MDN: prefers-reduced-motion](https://developer.mozilla.org/en-US/docs/Web/CSS/@media/prefers-reduced-motion) | Removing motion on request |
