@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { changeKey, compareImages, countChanges, describeEntry, gather, paintMarks, toMarkdown } from '../compare.mjs';
+import { changeKey, compareImages, countChanges, describeEntry, describeNone, gather, paintMarks, toMarkdown } from '../compare.mjs';
 
 const WHITE = [255, 255, 255];
 
@@ -215,4 +215,59 @@ test('alike screenshots are listed together, in the place of the first', () => {
 test('entries that say nothing of their own make no key', () => {
   const image = page(20, 20, []);
   assert.equal(changeKey(image, image, { identical: false, entries: [{ kind: 'moved', x: 0, y: 5, w: 20, h: 9, ay: 0, ah: 9 }] }), null);
+});
+
+const only = (a, b, tolerance) => { const { entries } = compareImages(a, b, tolerance); assert.equal(entries.length, 1); return entries[0]; };
+
+test('a block that moves sideways is one shifted entry with both places', () => {
+  const at = x => page(200, 60, [{ x, y: 20, w: 40, h: 16, color: [20, 40, 90] }, { x: 5, y: 20, w: 20, h: 16, seed: 3 }]);
+  const e = only(at(60), at(72));
+  assert.deepEqual([e.kind, e.ax, e.ay, e.x, e.y, e.w, e.h, e.dx, e.dy], ['shifted', 60, 20, 72, 20, 40, 16, 12, 0]);
+  assert.equal(describeEntry(e), '40 × 16 px block moved right 12 px');
+  assert.equal(describeEntry(only(at(140), at(60))), '40 × 16 px block moved left 80 px', 'far apart, so two regions before they are matched');
+});
+
+test('a block on paper of another color can move in both directions', () => {
+  const at = (x, y) => page(200, 80, [{ y: 0, h: 80, color: [240, 240, 235] }, { x, y, w: 30, h: 14, color: [150, 20, 20] }, { x: 180, y: 0, w: 4, h: 80, seed: 5 }]);
+  assert.equal(describeEntry(only(at(40, 20), at(34, 26))), '30 × 14 px block moved left 6 px and down 6 px');
+});
+
+test('a block that also changed, or grew, is an edit', () => {
+  const at = (x, w, color) => page(200, 60, [{ x, y: 20, w, h: 16, color }]);
+  assert.equal(only(at(60, 40, [0, 0, 200]), at(72, 40, [200, 0, 0])).kind === 'shifted', false);
+  assert.ok(kinds(compareImages(at(60, 40, [0, 0, 200]), at(60, 52, [0, 0, 200]))).every(kind => kind !== 'shifted'));
+});
+
+test('two equal blocks are matched once each', () => {
+  const at = xs => page(300, 60, xs.map(x => ({ x, y: 20, w: 20, h: 16, color: [10, 90, 60] })));
+  const { entries } = compareImages(at([10, 80]), at([150, 250]));
+  assert.deepEqual(entries.map(e => e.kind), ['shifted', 'shifted']);
+  assert.deepEqual(entries.map(e => e.ax).sort((p, q) => p - q), [10, 80]);
+});
+
+test('a block that moved below an inserted band is measured from where its rows went', () => {
+  const build = (push, x) => page(160, 200 + push, [{ y: 10, h: 40, seed: 1 }, ...(push ? [{ y: 55, h: 30, seed: 8 }] : []), { x, y: 80 + push, w: 30, h: 12, color: [0, 0, 0] }, { x: 120, y: 80 + push, w: 30, h: 12, seed: 6 }, { y: 120 + push, h: 60, seed: 3 }]);
+  const e = compareImages(build(0, 10), build(40, 25)).entries.find(entry => entry.kind === 'shifted');
+  assert.deepEqual([e.dx, e.dy, e.ay, e.y], [15, 0, 80, 120]);
+});
+
+test('differences below the tolerance are counted, not hidden', () => {
+  const tone = v => page(10, 10, [{ y: 0, h: 10, color: [v, v, v] }]);
+  const r = compareImages(tone(100), tone(107));
+  assert.deepEqual([r.identical, r.faint], [true, { pixels: 100, most: 7 }]);
+  assert.equal(describeNone(r), 'Nothing above the tolerance, but 100 pixels differ by up to 7');
+  assert.equal(describeNone(compareImages(tone(100), tone(100))), 'No differences');
+  assert.equal(compareImages(tone(100), tone(107), 16, [[0, 0, 10, 10]]).faint, null, 'an ignored area stays ignored');
+});
+
+test('image data at an uneven offset is read correctly', () => {
+  const a = page(30, 30, [{ x: 4, y: 4, w: 9, h: 9, seed: 2 }]);
+  const bytes = new Uint8Array(a.data.length + 1);
+  bytes.set(a.data, 1);
+  assert.equal(compareImages(a, { ...a, data: bytes.subarray(1) }).identical, true);
+});
+
+test('8,000 rows with nothing in common are still aligned', () => {
+  const tall = (from, height) => { const image = page(8, height, []); for (let y = 0; y < height; y++) image.data.set([(from + y) & 255, (from + y) >> 8, 90], y * 32); return image; };
+  assert.equal(compareImages(tall(0, 8000), tall(30000, 8100)).tooTall, false);
 });

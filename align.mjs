@@ -8,7 +8,7 @@ const EDGE_OPEN = 1; // Rows pushed past the bottom edge are a consequence of a 
 const EDGE_EXTEND = 0.02;
 const PAIR_BASE = 0.08;
 const PAIR_SPREAD = 0.2;
-const MAX_CELLS = 50_000_000;
+const MAX_CELLS = 100_000_000; // Two cells share a byte, so this is 50 MB.
 const EXACT_CELLS = 2_000_000; // Above this, rows that occur once in both images split the page into smaller problems.
 const MIN_STREAK = 8; // Fewer unique rows than this in one streak can be a coincidence.
 
@@ -17,20 +17,23 @@ function profileRows({ width, height, data }, x0, x1) {
   const hashes = new Uint32Array(height);
   const profile = new Uint8Array(height * BUCKETS);
   const span = x1 - x0;
-  const sums = new Float64Array(BUCKETS);
-  const counts = new Float64Array(BUCKETS);
-  for (let x = 0; x < span; x++) counts[Math.floor((x * BUCKETS) / span)] += 3;
+  const ends = Array.from({ length: BUCKETS }, (_, k) => Math.ceil(((k + 1) * span) / BUCKETS));
   for (let y = 0; y < height; y++) {
     let hash = 0x811c9dc5;
-    sums.fill(0);
-    for (let x = 0, i = (y * width + x0) * 4; x < span; x++, i += 4) {
-      const pixel = data[i] | (data[i + 1] << 8) | (data[i + 2] << 16) | (data[i + 3] << 24);
-      hash = Math.imul(hash ^ pixel, 0x01000193);
-      hash ^= hash >>> 15;
-      sums[Math.floor((x * BUCKETS) / span)] += data[i] + data[i + 1] + data[i + 2];
+    let i = (y * width + x0) * 4;
+    let x = 0;
+    for (let k = 0; k < BUCKETS; k++) {
+      const start = x;
+      let sum = 0;
+      for (; x < ends[k]; x++, i += 4) {
+        const red = data[i], green = data[i + 1], blue = data[i + 2];
+        hash = Math.imul(hash ^ (red | (green << 8) | (blue << 16) | (data[i + 3] << 24)), 0x01000193);
+        hash ^= hash >>> 15;
+        sum += red + green + blue;
+      }
+      profile[y * BUCKETS + k] = x > start ? sum / ((x - start) * 3) : 0;
     }
     hashes[y] = hash;
-    for (let k = 0; k < BUCKETS; k++) profile[y * BUCKETS + k] = counts[k] ? sums[k] / counts[k] : 0;
   }
   return { hashes, profile };
 }
@@ -126,14 +129,15 @@ function alignSegment(A, B, startA, n, startB, m, atEdge) {
 
   // trace bits: 0-1 = best move (0 keep, 1 add, 2 cut), 4 = add extends an add, 8 = cut extends a cut.
   const stride = m + 1;
-  const trace = new Uint8Array((n + 1) * stride);
+  const trace = new Uint8Array(((n + 1) * stride + 1) >> 1);
+  const note = (cell, bits) => { trace[cell >> 1] |= cell & 1 ? bits << 4 : bits; };
   const [edgeOpen, edgeExtend] = atEdge ? [EDGE_OPEN, EDGE_EXTEND] : [GAP_OPEN, GAP_EXTEND];
   let previous = new Float32Array(stride);
   let current = new Float32Array(stride);
   const cut = new Float32Array(stride).fill(Infinity);
   for (let j = 1; j <= m; j++) {
     previous[j] = n === 0 ? edgeOpen + edgeExtend * j : GAP_OPEN + GAP_EXTEND * j;
-    trace[j] = j > 1 ? 1 | 4 : 1;
+    note(j, j > 1 ? 1 | 4 : 1);
   }
   for (let i = 1; i <= n; i++) {
     let add = Infinity;
@@ -156,7 +160,7 @@ function alignSegment(A, B, startA, n, startB, m, atEdge) {
         if (keep <= best) { best = keep; move = 0; }
       }
       current[j] = best;
-      trace[i * stride + j] = move | flags;
+      note(i * stride + j, move | flags);
     }
     [previous, current] = [current, previous];
   }
@@ -171,7 +175,8 @@ function alignSegment(A, B, startA, n, startB, m, atEdge) {
   let j = m;
   let forced = -1;
   while (i > 0 || j > 0) {
-    const bits = trace[i * stride + j];
+    const cell = i * stride + j;
+    const bits = (trace[cell >> 1] >> (cell & 1 ? 4 : 0)) & 15;
     const move = forced >= 0 ? forced : bits & 3;
     if (move === 0) { i--; j--; forced = -1; push('keep', startA + i, startB + j, 1); }
     else if (move === 1) { forced = bits & 4 ? 1 : -1; j--; push('add', startA + i, startB + j, 1); }

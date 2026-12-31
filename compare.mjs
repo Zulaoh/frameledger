@@ -24,34 +24,44 @@ function ignoreMask({ width, height }, regions) {
 }
 export const isRegion = r => Array.isArray(r) && r.length === 4 && r.every(Number.isInteger) && r[0] >= 0 && r[1] >= 0 && r[2] > 0 && r[3] > 0;
 
+/** One number per pixel, so equal pixels cost one comparison instead of four. */
+function wordsOf({ data }) {
+  if (data.buffer && data.byteOffset % 4 === 0) return new Uint32Array(data.buffer, data.byteOffset, data.length >> 2);
+  return new Uint32Array(Uint8Array.from(data).buffer);
+}
+
+/** The largest difference between two pixels in any channel. */
+function gap(p, q) {
+  return Math.max(Math.abs((p & 255) - (q & 255)), Math.abs(((p >>> 8) & 255) - ((q >>> 8) & 255)), Math.abs(((p >>> 16) & 255) - ((q >>> 16) & 255)), Math.abs((p >>> 24) - (q >>> 24)));
+}
+
 /** Compare position by position, the way a plain pixel diff does. */
-function flatDiff(a, b, tolerance, ignored) {
+function flatDiff(a, b, A, B, tolerance, ignored) {
   const width = Math.min(a.width, b.width);
   const height = Math.min(a.height, b.height);
   const mask = new Uint8Array(b.width * b.height);
   let changedRows = Math.max(0, a.height - b.height);
   const rows = new Uint8Array(b.height);
-  let left = width;
-  let right = 0;
+  let [left, right, faint, faintest] = [width, 0, 0, 0];
   for (let y = 0; y < b.height; y++) {
-    let touched = a.width > b.width;
-    for (let x = 0; x < b.width; x++) {
-      const inside = x < width && y < height;
-      if (inside && (ignored?.[y * a.width + x] || !differs(a, x, y, b, x, y, tolerance))) continue;
-      mask[y * b.width + x] = 1;
-      touched = true;
-      if (inside) { if (x < left) left = x; if (x >= right) right = x + 1; }
+    const [p, q] = [y * a.width, y * b.width];
+    let touched = a.width > b.width || y >= height;
+    if (y >= height) mask.fill(1, q, q + b.width);
+    else {
+      for (let x = 0; x < width; x++) {
+        if (A[p + x] === B[q + x] || ignored?.[p + x]) continue;
+        const difference = gap(A[p + x], B[q + x]);
+        if (difference <= tolerance) { faint++; if (difference > faintest) faintest = difference; continue; }
+        mask[q + x] = 1;
+        touched = true;
+        if (x < left) left = x;
+        if (x >= right) right = x + 1;
+      }
+      if (b.width > width) { mask.fill(1, q + width, q + b.width); touched = true; }
     }
     if (touched) { changedRows++; rows[y] = 1; }
   }
-  return { mask, changedRows, rows, left, right };
-}
-
-function differs(a, ax, ay, b, bx, by, tolerance) {
-  const p = (ay * a.width + ax) * 4;
-  const q = (by * b.width + bx) * 4;
-  for (let c = 0; c < 4; c++) if (Math.abs(a.data[p + c] - b.data[q + c]) > tolerance) return true;
-  return false;
+  return { mask, changedRows, rows, left, right, faint, faintest };
 }
 
 /** Group changed pixels of one aligned run into rectangles. */
@@ -117,23 +127,105 @@ function findRecolor(a, b, mask, region, shift) {
       tally(to, b, x, y);
     }
   }
-  const top = map => [...map].reduce((best, item) => (item[1] > best[1] ? item : best));
+  const top = map => { let best = [0, 0]; for (const item of map) if (item[1] > best[1]) best = item; return best; };
   const [oldColor, oldCount] = top(from);
   const [newColor, newCount] = top(to);
   const most = region.pixels * 0.6;
   return oldCount >= most && newCount >= most && oldColor !== newColor ? { from: hex(oldColor), to: hex(newColor) } : null;
 }
 
+/** The box around everything that stands out from the paper inside a region, or null when it is blank. */
+function inkBox(words, width, { x, y, w, h }, paper, tolerance) {
+  let [left, right, top, bottom] = [x + w, x, y + h, y];
+  for (let row = y; row < y + h; row++) {
+    for (let col = x; col < x + w; col++) {
+      if (gap(words[row * width + col], paper) <= tolerance) continue;
+      if (col < left) left = col;
+      if (col >= right) right = col + 1;
+      if (row < top) top = row;
+      bottom = row + 1;
+    }
+  }
+  return right > left ? { x: left, y: top, w: right - left, h: bottom - top } : null;
+}
+
+const MIN_BLOCK = 4; // Specks smaller than this look alike by chance.
+
+/**
+ * An edit that is really the same block in another place becomes one "shifted" entry. The block has to stand on plain
+ * paper and match pixel by pixel. Everything else stays what it was: an edit.
+ */
+function findShifts(a, b, A, B, edits, tolerance) {
+  const samePixels = (from, to) => {
+    for (let row = 0; row < to.h; row++) {
+      for (let col = 0; col < to.w; col++) if (gap(A[(from.y + row) * a.width + from.x + col], B[(to.y + row) * b.width + to.x + col]) > tolerance) return false;
+    }
+    return true;
+  };
+  const shift = (from, to, entry, home) => ({ ...entry, kind: 'shifted', ...to, ax: from.x, ay: from.y, ah: from.h, dx: to.x - from.x, dy: to.y - home, from: undefined, to: undefined });
+  const out = [];
+  const [gone, came] = [[], []];
+  const boxesOf = e => {
+    // The pixel beside a region did not change, so it says what the paper looks like.
+    const beside = e.x > 0 ? e.x - 1 : e.x + e.w;
+    if (beside >= b.width) return [];
+    const paper = B[e.y * b.width + beside];
+    return [inkBox(A, a.width, { ...e, y: e.ay }, paper, tolerance), inkBox(B, b.width, e, paper, tolerance)];
+  };
+  const moved = ([from, to]) => from && to && Math.min(to.w, to.h) >= MIN_BLOCK && from.w === to.w && from.h === to.h && samePixels(from, to);
+  const taken = new Set();
+  for (const e of edits) {
+    if (taken.has(e)) continue;
+    out.push(e);
+    if (a.width !== b.width) continue;
+    // A plain block that moves less than its own width changes only at its two ends.
+    const end = edits.find(f => f !== e && !taken.has(f) && f.y === e.y && f.h === e.h && f.ay === e.ay && f.ah === e.ah);
+    if (end) {
+      const x = Math.min(e.x, end.x);
+      const both = { ...e, x, w: Math.max(e.x + e.w, end.x + end.w) - x, pixels: e.pixels + end.pixels };
+      const [from, to] = boxesOf(both);
+      if (moved([from, to]) && to.x !== from.x) {
+        taken.add(end);
+        const at = out.indexOf(end);
+        if (at >= 0) out.splice(at, 1);
+        out[out.length - 1] = shift(from, to, both, from.y + e.y - e.ay);
+        continue;
+      }
+    }
+    const [from, to] = boxesOf(e);
+    const block = from ?? to;
+    if (!block || Math.min(block.w, block.h) < MIN_BLOCK) continue;
+    if (from && to) {
+      if (!moved([from, to])) continue;
+      const home = from.y + e.y - e.ay;
+      if (to.x !== from.x || to.y !== home) out[out.length - 1] = shift(from, to, e, home);
+    } else (from ? gone : came).push({ e, box: block });
+  }
+  // The old and the new place can be far apart. Each block is used once, and the nearest match wins.
+  for (const { e, box: to } of came.filter(c => !taken.has(c.e))) {
+    const near = gone.filter(g => !g.used && !taken.has(g.e) && g.box.w === to.w && g.box.h === to.h)
+      .sort((p, q) => Math.hypot(p.box.x - to.x, p.e.y - e.y) - Math.hypot(q.box.x - to.x, q.e.y - e.y)).find(g => samePixels(g.box, to));
+    if (!near) continue;
+    near.used = true;
+    out.splice(out.indexOf(near.e), 1);
+    out[out.indexOf(e)] = shift(near.box, to, { ...e, pixels: e.pixels + near.e.pixels }, near.box.y + near.e.y - near.e.ay);
+  }
+  return out;
+}
+
 /** Changed pixels inside the kept runs, compared at their aligned position. */
-function alignedMask(a, b, runs, left, right, tolerance, ignored) {
+function alignedMask(a, b, A, B, runs, left, right, tolerance, ignored) {
   const mask = new Uint8Array(b.width * b.height);
   let changedRows = 0;
   for (const run of runs) {
     if (run.type !== 'keep') continue;
     for (let r = 0; r < run.n; r++) {
+      const [p, q] = [(run.a + r) * a.width, (run.b + r) * b.width];
       let touched = false;
       for (let x = left; x < right; x++) {
-        if (!ignored?.[(run.a + r) * a.width + x] && differs(a, x, run.a + r, b, x, run.b + r, tolerance)) { mask[(run.b + r) * b.width + x] = 1; touched = true; }
+        if (A[p + x] === B[q + x] || ignored?.[p + x] || gap(A[p + x], B[q + x]) <= tolerance) continue;
+        mask[q + x] = 1;
+        touched = true;
       }
       if (touched) changedRows++;
     }
@@ -153,7 +245,8 @@ export function compareImages(a, b, tolerance = 16, ignore = []) {
   if (!Number.isFinite(tolerance) || tolerance < 0 || tolerance > 255) throw new RangeError('Tolerance must be between 0 and 255.');
 
   const ignored = ignoreMask(a, ignore);
-  const flat = flatDiff(a, b, tolerance, ignored);
+  const [A, B] = [wordsOf(a), wordsOf(b)];
+  const flat = flatDiff(a, b, A, B, tolerance, ignored);
   const sameWidth = a.width === b.width;
   // Columns that never differ (a fixed sidebar, page margins) must not vote on row alignment.
   const left = flat.right ? flat.left : 0;
@@ -175,7 +268,7 @@ export function compareImages(a, b, tolerance = 16, ignore = []) {
     return runs.some(other => other.type === (run.type === 'cut' ? 'add' : 'cut'));
   };
   const editedRows = () => runs.reduce((sum, run) => sum + (run.type === 'keep' || isEdge(run) ? 0 : run.n), 0);
-  let inner = alignedMask(a, b, runs, left, right, tolerance, ignored);
+  let inner = alignedMask(a, b, A, B, runs, left, right, tolerance, ignored);
   let changedRows = inner.changedRows + editedRows();
   // Alignment has to earn its place: if it barely explains anything, positions are the honest reading.
   // Blank rows inside a gap are left out, because the flat count cannot see them either.
@@ -183,11 +276,12 @@ export function compareImages(a, b, tolerance = 16, ignore = []) {
   const explained = () => runs.reduce((sum, run) => sum + (run.type === 'keep' || isEdge(run) ? 0 : visible(run)), inner.changedRows);
   if (a.height === b.height && runs.length > 1 && explained() > flat.changedRows * 0.85) {
     runs = positional;
-    inner = alignedMask(a, b, runs, left, right, tolerance, ignored);
+    inner = alignedMask(a, b, A, B, runs, left, right, tolerance, ignored);
     changedRows = inner.changedRows;
   }
 
-  const entries = [];
+  let entries = [];
+  const edits = [];
   if (!sameWidth) entries.push({ kind: 'resized', x: 0, y: 0, w: b.width, h: b.height, ay: 0, ah: a.height, from: a.width, to: b.width });
   for (const run of runs) {
     const shift = run.b - run.a;
@@ -197,15 +291,17 @@ export function compareImages(a, b, tolerance = 16, ignore = []) {
     if (shift) entries.push({ kind: 'moved', x: left, y: run.b, w: span, h: run.n, ay: run.a, ah: run.n, shift });
     for (const region of findRegions(inner.mask, b.width, run.b, run.n)) {
       const recolor = findRecolor(a, b, inner.mask, region, shift);
-      entries.push({ kind: recolor ? 'recolored' : 'changed', ...region, ay: region.y - shift, ah: region.h, ...recolor });
+      edits.push({ kind: recolor ? 'recolored' : 'changed', ...region, ay: region.y - shift, ah: region.h, ...recolor });
     }
   }
-  entries.sort((p, q) => p.y - q.y || p.x - q.x);
+  entries = [...entries, ...findShifts(a, b, A, B, edits, tolerance)].sort((p, q) => p.y - q.y || p.x - q.x);
   // Removed rows only exist in the baseline, so that is where their position points.
   for (const e of entries) e.at = e.kind === 'removed' ? e.ay : e.y;
 
   return {
     identical: flat.changedRows === 0,
+    // Pixels that differ, but by less than the tolerance. "No differences" alone would hide them.
+    faint: flat.changedRows === 0 && flat.faint ? { pixels: flat.faint, most: flat.faintest } : null,
     before: { width: a.width, height: a.height },
     after: { width: b.width, height: b.height },
     tolerance,
@@ -221,8 +317,9 @@ export function compareImages(a, b, tolerance = 16, ignore = []) {
 }
 
 /** A hash of a block of rows, trimmed to what stands out from its first pixel. Rows slide freely over blank paper, so the blank part must not count. */
-function hashBlock({ width, data }, x0, y0, w, h) {
-  const words = new Uint32Array(data.buffer, data.byteOffset, data.length >> 2);
+function hashBlock(image, x0, y0, w, h) {
+  const { width } = image;
+  const words = wordsOf(image);
   const paper = words[y0 * width + x0];
   let [left, right, top, bottom] = [x0 + w, x0, y0 + h, y0];
   for (let y = y0; y < y0 + h; y++) {
@@ -251,7 +348,7 @@ function hashBlock({ width, data }, x0, y0, w, h) {
 function growsUnlisted(a, b, { entries }) {
   const listed = entries.find(e => e.kind === 'added' || e.kind === 'removed');
   if (!listed) return false;
-  const words = new Uint32Array(b.data.buffer, b.data.byteOffset, b.data.length >> 2);
+  const words = wordsOf(b);
   for (let i = a.height * b.width; i < words.length; i++) {
     const x = i % b.width;
     if ((x < listed.x || x >= listed.x + listed.w) && words[i] !== words[i - b.width]) return true;
@@ -270,7 +367,7 @@ export function changeKey(a, b, result) {
   for (const e of result.entries) {
     // Rows that moved, or left through the bottom edge, follow from the other entries. Rows that came in there are new to the reader.
     if (e.kind === 'moved' || (e.kind === 'removed' && e.edge)) continue;
-    const gone = e.ah && hashBlock(a, e.x, e.ay, e.w, e.ah);
+    const gone = e.ah && hashBlock(a, e.ax ?? e.x, e.ay, e.w, e.ah);
     const came = e.h && hashBlock(b, e.x, e.y, e.w, e.h);
     parts.push([e.kind, e.h, e.ah, came ? place(came.y, b.height) : place(gone.y, a.height), gone && gone.text, came && came.text].join('|'));
   }
@@ -287,10 +384,18 @@ export function describeEntry(e) {
     case 'added': return e.edge ? `${rows(e.h)} entered at the bottom edge` : `${rows(e.h)} added`;
     case 'removed': return e.edge ? `${rows(e.ah)} pushed past the bottom edge` : `${rows(e.ah)} removed`;
     case 'moved': return `${rows(e.h)} moved ${e.shift > 0 ? 'down' : 'up'} ${Math.abs(e.shift)} px`;
+    case 'shifted': return `${e.w} × ${e.h} px block moved ${[e.dx && `${e.dx > 0 ? 'right' : 'left'} ${Math.abs(e.dx)} px`, e.dy && `${e.dy > 0 ? 'down' : 'up'} ${Math.abs(e.dy)} px`].filter(Boolean).join(' and ')}`;
     case 'recolored': return `${e.from} became ${e.to}`;
     case 'resized': return `Width went from ${e.from} to ${e.to} px`;
     default: return `${e.w} × ${e.h} px area edited`;
   }
+}
+
+/** What to say when nothing passes the tolerance. */
+export function describeNone(r) {
+  const rest = r.ignore?.length ? ' outside the ignored areas' : '';
+  if (!r.faint) return `No differences${rest}`;
+  return `Nothing above the tolerance${rest}, but ${r.faint.pixels.toLocaleString('en')} pixel${r.faint.pixels === 1 ? '' : 's'} differ by up to ${r.faint.most}`;
 }
 
 /** The headline: how much a reviewer has to look at, with and without alignment. */
@@ -330,7 +435,7 @@ export const STATUS = { new: 'New screenshot, with no baseline yet', removed: 'B
 export function toMarkdown(name, result, verdict = '') {
   const title = `**${name}**${verdict ? ` (${verdict})` : ''}`;
   if (result.status) return `${title}: ${STATUS[result.status].toLowerCase()}.`;
-  if (result.identical) return `${title}: no differences${result.ignore?.length ? ' outside the ignored areas' : ''}.`;
+  if (result.identical) return `${title}: ${describeNone(result).replace(/^N/, 'n')}.`;
   const lines = result.entries.map((e, i) => `| ${i + 1} | ${e.kind} | ${e.x}, ${e.at} | ${describeEntry(e)} |`);
   return [`${title}: ${summarize(result)}.`, '',
     '| No. | Kind | x, y | Detail |', '| ---: | --- | --- | --- |', ...lines].join('\n');
