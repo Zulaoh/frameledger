@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compareImages, describeEntry, paintMarks, toMarkdown } from '../compare.mjs';
+import { changeKey, compareImages, countChanges, describeEntry, gather, paintMarks, toMarkdown } from '../compare.mjs';
 
 const WHITE = [255, 255, 255];
 
@@ -161,4 +161,58 @@ test('a page too tall for one exact alignment is split at unique rows', () => {
   assert.deepEqual(kinds(r), ['added', 'moved', 'changed']);
   assert.equal(r.entries[0].h, 60);
   assert.equal(r.runs.reduce((sum, run) => sum + (run.type === 'cut' ? 0 : run.n), 0), 12060, 'every row of the revision is covered once');
+});
+
+const key = (a, b) => changeKey(a, b, compareImages(a, b));
+/** A page of its own below a shared header, with or without a notice pushing it down. */
+const site = (seed, height, notice, extra = []) => page(160, height + (notice ? 40 : 0), [{ y: 0, h: 20, color: [30, 30, 60] }, ...(notice ? [{ x: 10, y: 30, w: 140, h: 30, seed: notice }] : []),
+  { x: 10, y: notice ? 70 : 30, w: 100 + seed, h: 60, seed }, { x: 10, y: notice ? 150 : 110, w: 120, h: 30, seed: seed + 1 }, ...extra]);
+
+test('the same notice on different pages gives the same key', () => {
+  const keys = [[1, 200], [3, 260], [5, 340]].map(([seed, height]) => key(site(seed, height), site(seed, height, 9)));
+  assert.ok(keys[0]);
+  assert.deepEqual(new Set(keys).size, 1);
+});
+
+test('screenshots are not alike when anything new differs', () => {
+  const same = key(site(1, 200), site(1, 200, 9));
+  assert.notEqual(key(site(3, 200), site(3, 200, 8)), same, 'another notice');
+  assert.notEqual(key(site(3, 200), site(3, 200, 9, [{ x: 40, y: 205, w: 12, h: 9, color: [200, 0, 0] }])), same, 'the same notice and one more edit');
+  const lower = page(160, 240, [{ y: 0, h: 20, color: [30, 30, 60] }, { x: 10, y: 30, w: 103, h: 60, seed: 3 }, { x: 10, y: 95, w: 140, h: 30, seed: 9 }, { x: 10, y: 150, w: 120, h: 30, seed: 4 }]);
+  assert.notEqual(key(site(3, 200), lower), same, 'the same notice in another place');
+  assert.equal(key(site(1, 200), site(1, 200)), null, 'no change');
+  assert.equal(key(page(80, 60, []), page(90, 60, [])), null, 'another width');
+});
+
+test('the color of a button counts, and so does the background of a notice', () => {
+  const button = color => page(160, 200, [{ x: 10, y: 20, w: 140, h: 60, seed: 2 }, { x: 20, y: 120, w: 60, h: 20, color }]);
+  const [blue, green, red] = [[36, 86, 199], [11, 110, 79], [190, 30, 30]].map(button);
+  assert.notEqual(key(blue, green), key(blue, red));
+  const band = color => page(160, 240, [{ x: 10, y: 0, w: 140, h: 20, seed: 1 }, { y: 20, h: 40, color }, { x: 40, y: 30, w: 50, h: 9, color: [0, 0, 0] }, { x: 10, y: 60, w: 140, h: 90, seed: 2 }]);
+  const plain = page(160, 200, [{ x: 10, y: 0, w: 140, h: 20, seed: 1 }, { x: 10, y: 20, w: 140, h: 90, seed: 2 }]);
+  assert.notEqual(key(plain, band([255, 230, 150])), key(plain, band([255, 150, 150])));
+});
+
+test('content that enters the picture from below has to match too', () => {
+  const view = (last, notice) => { const full = site(1, 300, notice, [{ x: 10, y: notice ? 200 : 160, w: 120, h: 100, seed: last }]); return { width: 160, height: 200, data: full.data.slice(0, 160 * 200 * 4) }; };
+  assert.equal(key(view(4), view(4, 9)), key(view(6), view(6, 9)), 'rows that left are a side effect');
+  assert.notEqual(key(view(4, 9), view(4)), key(view(6, 9), view(6)), 'rows that came in were never seen');
+});
+
+test('a longer page with something unlisted at its side is never alike', () => {
+  const side = (height, mark) => ({ x: 0, y: height - 12, w: 6, h: mark ? 8 : 0, color: [250, 0, 0] });
+  const [a, b] = [site(1, 200), site(1, 200, 9)];
+  assert.ok(key(a, b));
+  assert.equal(key(a, site(1, 200, 9, [side(240, true)])), null);
+});
+
+test('alike screenshots are listed together, in the place of the first', () => {
+  const list = [{ n: 1, alike: 'x' }, { n: 2, alike: null }, { n: 3, alike: 'x' }, { n: 4, status: 'new' }];
+  assert.deepEqual(gather(list).map(f => f.n), [1, 3, 2, 4]);
+  assert.equal(countChanges(list), 3);
+});
+
+test('entries that say nothing of their own make no key', () => {
+  const image = page(20, 20, []);
+  assert.equal(changeKey(image, image, { identical: false, entries: [{ kind: 'moved', x: 0, y: 5, w: 20, h: 9, ay: 0, ah: 9 }] }), null);
 });

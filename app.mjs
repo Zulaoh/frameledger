@@ -1,30 +1,32 @@
 // The studio: comparing in the background, decisions, ignored areas, opening and exporting. viewer.mjs draws.
-import { toMarkdown } from './compare.mjs';
+import { countChanges, toMarkdown } from './compare.mjs';
 import { historyAction } from './history.mjs';
 import { buildReport, loadParts } from './report.mjs';
 import { samples } from './samples.mjs';
 import { markedCanvas } from './stage.mjs';
-import { $, hooks, keysFree, linkedIndex, renderEntries, renderFrames, renderStage, showMessage, state } from './viewer.mjs';
+import { $, alikes, gatherFrames, hooks, keysFree, linkedIndex, renderEntries, renderFrames, renderStage, showMessage, state } from './viewer.mjs';
 
 const MAX_PIXELS = 20_000_000;
 const MAX_BYTES = 40 * 1024 * 1024;
 
 let onDisk = false; // true when the CLI serves this page and can write baselines
 let ticket = 0;
+let jobs = 0;
 const current = () => state.frames[state.index];
 
 /* Loading and comparing */
 
 const worker = new Worker(new URL('./worker.mjs', import.meta.url), { type: 'module' });
 const waiting = new Map();
-worker.onmessage = ({ data: { id, result, error } }) => {
+worker.onmessage = ({ data: { id, result, alike, error } }) => {
   const { resolve, reject } = waiting.get(id);
   waiting.delete(id);
-  if (error) reject(new Error(error)); else resolve(result);
+  if (error) reject(new Error(error)); else resolve({ result, alike });
 };
 worker.onerror = () => { for (const { reject } of waiting.values()) reject(new Error('The comparison stopped unexpectedly.')); waiting.clear(); };
 
-function compare(before, after, id, ignore) {
+function compare(before, after, ignore) {
+  const id = ++jobs;
   const read = canvas => {
     const { width, height, data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
     return { width, height, data };
@@ -52,6 +54,7 @@ async function show(next, { keepView = false } = {}) {
   Object.assign(state, { index: next, selected: -1 });
   const frame = current();
   const mine = ++ticket;
+  $('alike').checked = false;
   const scroll = keepView ? $('stage').scrollTop : 0;
   $('desk').setAttribute('aria-busy', 'true');
   $('status').textContent = frame.status ? 'Loading…' : 'Aligning rows…';
@@ -60,10 +63,11 @@ async function show(next, { keepView = false } = {}) {
   try {
     const [before, after] = keepView && state.pair ? [state.pair.before, state.pair.after] : await frame.load();
     const ignore = areas(frame);
-    const result = frame.status ? { status: frame.status, entries: [], ignore } : await compare(before, after, mine, ignore);
+    const { result, alike } = frame.status ? { result: { status: frame.status, entries: [], ignore } } : await compare(before, after, ignore);
     if (mine !== ticket) return;
     state.pair = { before, after, result };
     frame.result = result;
+    frame.alike = alike ?? null;
     renderEntries();
     renderIgnored();
     renderStage();
@@ -79,13 +83,45 @@ async function show(next, { keepView = false } = {}) {
 }
 hooks.show = show;
 
-function openFrames(list, source, linkable = false) {
+/* The same change in many screenshots. Finding it needs every pair compared, so that runs after the first one is on screen. */
+
+let search = 0;
+async function findAlike() {
+  const mine = ++search;
+  const { frames } = state;
+  for (const [i, frame] of frames.entries()) {
+    if (frame.status || frame.alike !== undefined) continue;
+    if (frames.length > 8) $('source').textContent = `${source}. Looking for repeated changes, ${i} of ${frames.length}`;
+    let alike = null;
+    try {
+      const [before, after] = await frame.load();
+      ({ alike } = await compare(before, after, areas(frame)));
+    } catch { /* Opening this screenshot says what is wrong with it. */ }
+    if (mine !== search) return;
+    frame.alike = alike;
+  }
+  gatherFrames();
+  const changes = countChanges(frames);
+  $('source').textContent = changes < frames.length ? `${source}: ${changes} different changes in ${frames.length} files` : source;
+  renderVerdict();
+}
+/** After the tolerance or an ignored area changes, what was alike may not be. */
+function forgetAlike(list) {
+  search++;
+  for (const frame of list) frame.alike = undefined;
+}
+
+let source = '';
+async function openFrames(list, from, linkable = false) {
   // An address that names a screenshot from your disk would open the samples for anyone else.
   if (!linkable) history.replaceState(null, '', location.pathname);
   Object.assign(state, { frames: list, linkable });
+  source = from;
   $('source').textContent = source;
   $('reportAll').hidden = list.length < 2;
-  return show(linkable ? linkedIndex() : 0);
+  search++;
+  await show(linkable ? linkedIndex() : 0);
+  if (list.length > 1) findAlike();
 }
 
 /* Ignored areas: [x, y, width, height] in the baseline. The CLI keeps them in frameledger.json, this page in local storage. */
@@ -108,7 +144,9 @@ async function setAreas(own) {
     try { localStorage.setItem(IGNORE_KEY, JSON.stringify(all)); } catch { /* The areas last until the page closes. */ }
   }
   frame.ignore.own = own;
+  forgetAlike([frame]);
   await show(state.index, { keepView: true });
+  findAlike();
 }
 const ignoreArea = region => setAreas([...current().ignore.own, region]);
 hooks.detail = entry => {
@@ -152,15 +190,28 @@ hooks.stageProps = { onDraw: drawn };
 
 const nextUndecided = () => { const { frames, index } = state; const later = frames.findIndex((f, i) => i > index && !f.verdict); return later >= 0 ? later : frames.findIndex(f => !f.verdict); };
 
+/** The screenshots a decision applies to: this one, or also the ones alike that have no decision of their own. */
+function targets(verdict, all = $('alike').checked) {
+  const frame = current();
+  if (!all) return [frame];
+  return alikes(frame).filter(f => f === frame || (verdict ? !f.verdict && (verdict === 'rejected' || !onDisk || f.writable) : f.verdict === frame.verdict));
+}
+
 function renderVerdict() {
   const frame = current();
   const { verdict, status } = frame;
   const { frames } = state;
   const pair = !$('desk').hasAttribute('aria-busy') && state.pair; // Nobody decides on an image that is not on screen yet.
   $('ignore').disabled = !pair || Boolean(status);
-  $('accept').textContent = !onDisk ? 'Accept' : { new: 'Accept as baseline', removed: 'Accept and delete baseline' }[status] ?? 'Accept and update baseline';
-  $('accept').disabled = !pair || frame.busy || (onDisk && !frame.writable);
-  $('reject').disabled = !pair || frame.busy;
+  const reach = verdict ? targets(undefined, true).length : targets('accepted', true).length;
+  $('alikeControl').hidden = !pair || reach < 2;
+  $('alikeText').textContent = verdict ? `Undo in all ${reach} with this change` : `All ${reach} with this change`;
+  const all = $('alike').checked && reach > 1;
+  $('accept').textContent = all ? `Accept all ${reach}${onDisk ? ' and update baselines' : ''}` : !onDisk ? 'Accept' : { new: 'Accept as baseline', removed: 'Accept and delete baseline' }[status] ?? 'Accept and update baseline';
+  $('reject').textContent = all ? `Reject all ${targets('rejected').length}` : 'Reject';
+  $('accept').disabled = !pair || busy || (onDisk && !frame.writable);
+  $('reject').disabled = !pair || busy;
+  $('undo').disabled = $('alike').disabled = busy;
   $('accept').hidden = $('reject').hidden = Boolean(verdict);
   $('undo').hidden = !verdict;
   const open = nextUndecided() >= 0;
@@ -170,48 +221,62 @@ function renderVerdict() {
   $('stamp').textContent = { accepted: 'Accepted', rejected: 'Rejected' }[verdict] ?? '';
   const count = kind => frames.filter(f => f.verdict === kind).length;
   const done = verdict && !open && frames.length > 1 ? ` All ${frames.length} decided: ${count('accepted')} accepted, ${count('rejected')} rejected.` : '';
-  const saved = { new: 'Baseline file created.', removed: 'Baseline file deleted.' }[status] ?? 'Baseline file updated.';
+  const many = frame.reach > 1;
+  const saved = many ? `${frame.reach} baseline files updated.` : { new: 'Baseline file created.', removed: 'Baseline file deleted.' }[status] ?? 'Baseline file updated.';
+  const where = many ? ` in ${frame.reach} screenshots` : '';
   $('decision').textContent = verdict
-    ? (onDisk && verdict === 'accepted' ? saved : verdict === 'accepted' ? 'Change accepted.' : 'Change rejected. The baseline stays as it was.') + done
+    ? (onDisk && verdict === 'accepted' ? saved : verdict === 'accepted' ? `Change accepted${where}.` : `Change rejected${where}. ${many ? 'The baselines stay as they were' : 'The baseline stays as it was'}.`) + done
     : onDisk ? (frame.writable ? '' : `Cannot update this baseline: ${frame.reason}.`)
       : 'Decisions made here go into the reports. The CLI can also update baseline files.';
 }
 
 /* Decisions */
 
+/** Ask the CLI to write or restore one baseline. Returns what went wrong, if anything. */
+async function write(frame, action) {
+  try {
+    const response = await fetch(`/api/frames/${frame.id}/${action}`, { method: 'POST', headers: { 'x-frameledger': '1' } });
+    return response.ok ? '' : await response.text();
+  } catch { return 'The FrameLedger process is not running, so nothing was written.'; }
+}
+
+let busy = false;
 async function decide(verdict) {
   const frame = current();
   const button = verdict ? $(verdict === 'accepted' ? 'accept' : 'reject') : $('undo');
   if (button.disabled || button.hidden) return;
-  if (onDisk && (verdict === 'accepted' || frame.verdict === 'accepted')) {
-    frame.busy = true;
-    renderVerdict();
-    try {
-      const response = await fetch(`/api/frames/${frame.id}/${verdict ? 'accept' : 'undo'}`, { method: 'POST', headers: { 'x-frameledger': '1' } });
-      if (!response.ok) throw new Error(await response.text());
-      $('status').textContent = '';
-    } catch (error) {
-      $('status').textContent = error instanceof TypeError ? 'The FrameLedger process is not running, so nothing was written.' : error.message;
-      return;
-    } finally { frame.busy = false; renderVerdict(); }
+  const list = targets(verdict);
+  const failed = [];
+  busy = true;
+  renderVerdict();
+  for (const target of list) {
+    const problem = onDisk && (verdict === 'accepted' || target.verdict === 'accepted') ? await write(target, verdict ? 'accept' : 'undo') : '';
+    if (problem) failed.push(`${list.length > 1 ? `${target.name}: ` : ''}${problem}`);
+    else target.verdict = verdict;
   }
-  frame.verdict = verdict;
+  busy = false;
+  frame.reach = list.length - failed.length;
+  $('alike').checked = false;
+  $('status').textContent = failed.length > 1 ? `${failed.length} of ${list.length} were not written. ${failed[0]}` : failed[0] ?? '';
   renderFrames();
   renderVerdict();
+  if (current() !== frame || frame.verdict !== verdict) return;
   (!verdict ? $('accept') : $('next').hidden ? $('undo') : $('next')).focus({ preventScroll: true });
 }
 $('accept').onclick = () => decide('accepted');
 $('reject').onclick = () => decide('rejected');
 $('undo').onclick = () => decide(undefined);
+$('alike').onchange = renderVerdict;
 $('next').onclick = async () => { await show(nextUndecided()); $('accept').focus({ preventScroll: true }); };
 
 $('tolerance').oninput = () => { $('toleranceValue').value = $('tolerance').value; };
-$('tolerance').onchange = () => show(state.index, { keepView: true });
+$('tolerance').onchange = async () => { forgetAlike(state.frames); await show(state.index, { keepView: true }); findAlike(); };
 
 document.addEventListener('keydown', event => {
   if (!keysFree(event)) return;
   const key = event.key.toLowerCase();
   if (key === 'i') $('ignore').click();
+  else if (key === 'g' && !$('alikeControl').hidden) $('alike').click();
   else if (key === 'escape' && $('stage').classList.contains('drawing')) setDrawing(false);
   else if (key === 'a') decide('accepted');
   else if (key === 'r') decide('rejected');
@@ -264,11 +329,11 @@ $('openForm').onsubmit = async event => {
 $('folder').onchange = event => {
   const files = new Map([...event.target.files].map(file => [file.webkitRelativePath, file]));
   event.target.value = '';
-  const list = [...files].filter(([path]) => /-actual\.png$/i.test(path)).map(([path, file]) => {
-    const expected = files.get(path.replace(/-actual\.png$/i, '-expected.png'));
-    return { name: path.split('/').slice(1).join('/').replace(/-actual\.png$/i, ''), status: expected ? undefined : 'new', load: () => Promise.all([expected ? toCanvas(expected, expected.name) : null, toCanvas(file, file.name)]) };
+  const list = [...files].filter(([path]) => /-actual\.(png|webp)$/i.test(path)).map(([path, file]) => {
+    const expected = files.get(path.replace(/-actual\.(png|webp)$/i, '-expected.$1'));
+    return { name: path.split('/').slice(1).join('/').replace(/-actual\.(png|webp)$/i, ''), status: expected ? undefined : 'new', load: () => Promise.all([expected ? toCanvas(expected, expected.name) : null, toCanvas(file, file.name)]) };
   });
-  if (!list.length) { $('openError').textContent = 'No screenshots found. The folder needs files ending in -actual.png, as Playwright writes them.'; return; }
+  if (!list.length) { $('openError').textContent = 'No screenshots found. The folder needs files ending in -actual.png or -actual.webp, as Playwright writes them.'; return; }
   onDisk = false;
   dialog.close();
   openFrames(list, `${list.length} failed screenshot${list.length === 1 ? '' : 's'}`);

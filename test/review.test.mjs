@@ -5,9 +5,11 @@ import { request } from 'node:http';
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import encodeWebp from '@jsquash/webp/encode';
 import { PNG } from 'pngjs';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, regionsFor, saveRegions } from '../config.mjs';
+import { reportFrames } from '../diff-files.mjs';
 import { acceptFrame, pairFolders, pairPlaywright, undoFrame } from '../review.mjs';
 import { createApp } from '../server.mjs';
 
@@ -147,4 +149,28 @@ test('the studio edits one screenshot and keeps the rest of the config', async t
   await assert.rejects(saveRegions('home.png', [['0']], path), /Invalid/);
   await saveRegions('home.png', [], path);
   assert.deepEqual(await loadConfig(path), { note: 'mine', ignore: { '*.png': [[1, 1, 2, 2]] } });
+});
+
+test('WebP baselines are found, compared and accepted', async t => {
+  const webp = async bytes => { const { width, height, data } = PNG.sync.read(bytes); return Buffer.from(await encodeWebp({ width, height, data: new Uint8ClampedArray(data) }, { lossless: 1 })); };
+  const [old, changed] = [await webp(OLD), await webp(NEW)];
+  const dir = await project(t, { 's/home-linux.webp': old, 'test-results/x/home-expected.webp': old, 'test-results/x/home-actual.webp': changed, 'test-results/x/home-diff.webp': changed });
+  const [frame, ...rest] = await pairPlaywright(join(dir, 'test-results'), dir);
+  assert.deepEqual([frame.name, frame.status, rest.length], ['s/home-linux.webp', undefined, 0]);
+  const diff = JSON.parse((await run('diff', join(dir, 's/home-linux.webp'), frame.after, '--json')).stdout);
+  assert.deepEqual([diff.entries.length, diff.changedRows], [1, 5]);
+  assert.equal((await run('diff', join(dir, 's/home-linux.webp'), frame.before)).code, 0);
+  const out = join(dir, 'out.html');
+  await reportFrames(out, 'x', [frame], 16, () => []);
+  assert.match(await readFile(out, 'utf8'), /"before":"data:image\/webp;base64,/);
+  await acceptFrame(frame);
+  assert.deepEqual(await readFile(frame.target), changed);
+});
+
+test('report puts screenshots with the same change together', async t => {
+  const other = png(60);
+  const dir = await project(t, { 'a/1.png': OLD, 'b/1.png': NEW, 'a/2.png': OLD, 'b/2.png': other, 'a/3.png': OLD, 'b/3.png': NEW });
+  const out = join(dir, 'out.html');
+  const { stdout } = await run('report', join(dir, 'a'), join(dir, 'b'), '--out', out);
+  assert.match(stdout, /1\.png[^]*3\.png[^]*2\.png[^]*3 screenshots, 2 different changes/);
 });

@@ -2,15 +2,16 @@
 import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 
+const ACTUAL = /-actual\.(png|webp)$/;
 const SKIP = new Set(['node_modules', '.git']);
 
-async function listPngs(root, skip = []) {
+async function listImages(root, skip = []) {
   const found = [];
   const walk = async folder => {
     for (const item of await readdir(folder, { withFileTypes: true })) {
       const path = join(folder, item.name);
       if (item.isDirectory()) { if (!SKIP.has(item.name) && !skip.includes(path)) await walk(path); }
-      else if (item.isFile() && /\.png$/i.test(item.name)) found.push(path);
+      else if (item.isFile() && /\.(png|webp)$/i.test(item.name)) found.push(path);
     }
   };
   await walk(root);
@@ -22,7 +23,7 @@ const slashed = path => path.split(sep).join('/');
 /** Two folders with the same relative paths, from any screenshot tool. Files in only one of them are new or removed. */
 export async function pairFolders(baselineDir, currentDir) {
   const [baseRoot, currentRoot] = [resolve(baselineDir), resolve(currentDir)];
-  const names = async root => (await listPngs(root)).map(path => relative(root, path));
+  const names = async root => (await listImages(root)).map(path => relative(root, path));
   const [base, current] = await Promise.all([names(baseRoot), names(currentRoot)]);
   const [inBase, inCurrent] = [new Set(base), new Set(current)];
   return [...new Set([...base, ...current])].sort().map(name => ({
@@ -36,13 +37,13 @@ export async function pairFolders(baselineDir, currentDir) {
 export async function pairPlaywright(resultsDir, projectDir = process.cwd()) {
   const results = resolve(resultsDir);
   const project = resolve(projectDir);
-  const files = await listPngs(results);
+  const files = await listImages(results);
   const present = new Set(files);
-  const baselines = (await listPngs(project, [results])).filter(path => !path.startsWith(results + sep));
+  const baselines = (await listImages(project, [results])).filter(path => !path.startsWith(results + sep));
   const sizes = new Map(await Promise.all(baselines.map(async path => [path, (await stat(path)).size])));
   const frames = new Map();
-  for (const after of files.filter(path => path.endsWith('-actual.png'))) {
-    const expected = after.replace(/-actual\.png$/, '-expected.png');
+  for (const after of files.filter(path => ACTUAL.test(path))) {
+    const expected = after.replace(ACTUAL, '-expected.$1');
     const before = present.has(expected) ? expected : null;
     // Results hold a copy of the baseline, not its path, so the baseline is the project file with the same bytes.
     // For a new screenshot that is the file Playwright has just written.
@@ -50,7 +51,7 @@ export async function pairPlaywright(resultsDir, projectDir = process.cwd()) {
     let matches = [];
     for (const path of baselines) if (sizes.get(path) === bytes.length && bytes.equals(await readFile(path))) matches.push(path);
     if (matches.length > 1) {
-      const stem = basename(after).replace(/-actual\.png$/, '');
+      const stem = basename(after).replace(ACTUAL, '');
       const named = matches.filter(path => basename(path).startsWith(stem));
       if (named.length) matches = named;
     }

@@ -14,25 +14,29 @@ const MAX_LENGTH = 60_000; // GitHub refuses comments above 65,536 characters.
 // File names come from the pull request, so they are shown as text and never as Markdown or a mention.
 const label = name => `<code>${escapeHtml(name.replace(/\s+/g, ' ')).replaceAll('@', '&#64;')}</code>`;
 
-function section({ name, result }, open) {
+function section({ name, result }, open, others = []) {
   if (result.status) return `<p>${label(name)}: ${STATUS[result.status].toLowerCase()}.</p>`;
   if (result.identical) return `<p>${label(name)}: nothing above the tolerance${result.ignore.length ? ' outside the ignored areas' : ''}.</p>`;
   const rows = result.entries.slice(0, MAX_ENTRIES).map((e, i) => `| ${i + 1} | ${e.kind} | ${e.x}, ${e.at} | ${describeEntry(e)} |`);
   const rest = result.entries.length - rows.length;
-  return [`<details${open ? ' open' : ''}><summary>${label(name)}: ${summarize(result)}</summary>`, '',
+  return [`<details${open ? ' open' : ''}><summary>${label(name)}: ${summarize(result)}${others.length ? `. The same change in ${others.length} more` : ''}</summary>`, '',
     '| No. | Kind | x, y | Detail |', '| ---: | --- | --- | --- |', ...rows,
-    ...(rest > 0 ? ['', `${rest} more in the report.`] : []), '', '</details>'].join('\n');
+    ...(rest > 0 ? ['', `${rest} more in the report.`] : []),
+    ...(others.length ? ['', `<p>Exactly the same change in ${others.length} more: ${others.map(({ name }) => label(name)).join(', ')}.</p>`] : []), '', '</details>'].join('\n');
 }
 
 export function buildComment(screenshots) {
   if (!screenshots.length) return '### FrameLedger: no failed screenshots';
   const count = screenshots.length;
-  const parts = [`### FrameLedger: ${count} failed screenshot${count === 1 ? '' : 's'}`];
+  const groups = [...Map.groupBy(screenshots, screenshot => screenshot.alike ?? screenshot).values()];
+  const parts = [`### FrameLedger: ${count} failed screenshot${count === 1 ? '' : 's'}${groups.length < count ? `, ${groups.length} different change${groups.length === 1 ? '' : 's'}` : ''}`];
   let length = parts[0].length;
-  for (const [i, screenshot] of screenshots.entries()) {
-    const text = section(screenshot, count <= 3);
-    if (length + text.length > MAX_LENGTH) { parts.push(`${count - i} more screenshots are in the report.`); break; }
+  let shown = 0;
+  for (const [first, ...others] of groups) {
+    const text = section(first, groups.length <= 3, others);
+    if (length + text.length > MAX_LENGTH) { parts.push(`${count - shown} more screenshots are in the report.`); break; }
     parts.push(text);
+    shown += 1 + others.length;
     length += text.length;
   }
   return parts.join('\n\n');

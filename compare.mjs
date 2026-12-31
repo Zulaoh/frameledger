@@ -220,6 +220,67 @@ export function compareImages(a, b, tolerance = 16, ignore = []) {
   };
 }
 
+/** A hash of a block of rows, trimmed to what stands out from its first pixel. Rows slide freely over blank paper, so the blank part must not count. */
+function hashBlock({ width, data }, x0, y0, w, h) {
+  const words = new Uint32Array(data.buffer, data.byteOffset, data.length >> 2);
+  const paper = words[y0 * width + x0];
+  let [left, right, top, bottom] = [x0 + w, x0, y0 + h, y0];
+  for (let y = y0; y < y0 + h; y++) {
+    for (let x = x0; x < x0 + w; x++) {
+      if (words[y * width + x] === paper) continue;
+      if (x < left) left = x;
+      if (x >= right) right = x + 1;
+      if (y < top) top = y;
+      bottom = y + 1;
+    }
+  }
+  if (right <= left) return { y: y0, text: `${paper}` };
+  // Two lanes of 32 bits: this decides which files are written together, so one lane is not enough.
+  let [p, q] = [0x811c9dc5, 0x41c6ce57];
+  for (let y = top; y < bottom; y++) {
+    for (let x = left; x < right; x++) {
+      const word = words[y * width + x];
+      p = Math.imul(p ^ word, 0x01000193); p ^= p >>> 15;
+      q = Math.imul(q ^ word, 0x5bd1e995); q ^= q >>> 13;
+    }
+  }
+  return { y: top, text: [paper, left, right - left, bottom - top, p >>> 0, q >>> 0].join() };
+}
+
+/** Columns that never differ by position are left out of the entries, so what they show in the extra rows of a longer page is not listed. */
+function growsUnlisted(a, b, { entries }) {
+  const listed = entries.find(e => e.kind === 'added' || e.kind === 'removed');
+  if (!listed) return false;
+  const words = new Uint32Array(b.data.buffer, b.data.byteOffset, b.data.length >> 2);
+  for (let i = a.height * b.width; i < words.length; i++) {
+    const x = i % b.width;
+    if ((x < listed.x || x >= listed.x + listed.w) && words[i] !== words[i - b.width]) return true;
+  }
+  return false;
+}
+
+/**
+ * A key that two screenshots share only when they changed in exactly the same way: the same pixels went, the same
+ * pixels came, at the same distance from the top or the bottom. Null when nothing else can be alike.
+ */
+export function changeKey(a, b, result) {
+  if (result.identical || !result.entries.length || a.width !== b.width || growsUnlisted(a, b, result)) return null;
+  const parts = [];
+  const place = (y, height) => (y * 2 < height ? `top ${y}` : `bottom ${height - y}`);
+  for (const e of result.entries) {
+    // Rows that moved, or left through the bottom edge, follow from the other entries. Rows that came in there are new to the reader.
+    if (e.kind === 'moved' || (e.kind === 'removed' && e.edge)) continue;
+    const gone = e.ah && hashBlock(a, e.x, e.ay, e.w, e.ah);
+    const came = e.h && hashBlock(b, e.x, e.y, e.w, e.h);
+    parts.push([e.kind, e.h, e.ah, came ? place(came.y, b.height) : place(gone.y, a.height), gone && gone.text, came && came.text].join('|'));
+  }
+  return parts.join('\n') || null;
+}
+
+/** Screenshots with the same key next to each other, in the place of the first one. */
+export const gather = frames => [...Map.groupBy(frames, frame => frame.alike ?? frame).values()].flat();
+export const countChanges = frames => new Set(frames.map(frame => frame.alike ?? frame)).size;
+
 export function describeEntry(e) {
   const rows = n => `${n} row${n === 1 ? '' : 's'}`;
   switch (e.kind) {

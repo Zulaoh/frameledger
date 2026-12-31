@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { extname, resolve } from 'node:path';
 import { loadConfig, regionsFor, saveRegions } from './config.mjs';
+import { imageType } from './diff-files.mjs';
 import { acceptFrame, undoFrame } from './review.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
@@ -38,7 +39,8 @@ export function createApp(frames = null, configPath = undefined) {
         if (action === 'before' || action === 'after') {
           if (!frame[action]) return send(404, 'This screenshot has only one side');
           if (!['GET', 'HEAD'].includes(req.method)) return send(405);
-          return send(200, action === 'before' && frame.accepted ? frame.original : await readFile(frame[action]), 'image/png');
+          const bytes = action === 'before' && frame.accepted ? frame.original : await readFile(frame[action]);
+          return send(200, bytes, imageType(bytes));
         }
         // A custom header cannot be sent cross-origin without a preflight, which this server never grants.
         if (req.method !== 'POST' || req.headers['x-frameledger'] !== '1') return send(405);

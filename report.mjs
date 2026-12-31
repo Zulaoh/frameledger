@@ -23,11 +23,11 @@ function table({ name, status, result }) {
 }
 
 /**
- * @param {{title:string, parts:object, frames:{name:string, verdict?:string, status?:string, tolerance?:number, ignore?:number[][], before?:string, after?:string, result?:object}[]}} report
+ * @param {{title:string, parts:object, frames:{name:string, verdict?:string, status?:string, alike?:string, tolerance?:number, ignore?:number[][], before?:string, after?:string, result?:object}[]}} report
  * `before` and `after` are data URLs. `result` only feeds the plain list shown without scripts.
  */
 export function buildReport({ title, parts, frames }) {
-  const data = frames.map(({ name, verdict, status, tolerance = 16, ignore = [], before, after }) => ({ name, verdict, status, tolerance, ignore, before, after }));
+  const data = frames.map(({ name, verdict, status, alike, tolerance = 16, ignore = [], before, after }) => ({ name, verdict, status, alike, tolerance, ignore, before, after }));
   const chevron = path => `<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="${path}"/></svg>`;
   return `<!doctype html>
 <html lang="en">

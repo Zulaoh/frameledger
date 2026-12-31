@@ -1,4 +1,4 @@
-// Record docs/ from the running studio: one GIF, four screenshots and a report. Nothing here is drawn by hand.
+// Record docs/ from the running studio: one GIF, five screenshots and a report. Nothing here is drawn by hand.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
@@ -52,6 +52,21 @@ try {
   await page.getByRole('button', { name: 'Always ignore this area' }).click();
   await settle();
   await frame(1900);
+  // Three more pages have only the notice: one decision for all of them.
+  await page.getByRole('button', { name: 'Same change in 3 screenshots' }).click();
+  await page.getByRole('checkbox', { name: 'All 3 with this change' }).waitFor();
+  await settle();
+  await frame(1700);
+  await page.keyboard.press('g');
+  await settle();
+  await frame(1400);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await settle();
+  await page.screenshot({ path: file('same-change.png') });
+  await page.setViewportSize({ width: 1120, height: 700 });
+  await page.keyboard.press('a');
+  await settle();
+  await frame(2200);
   gif.finish();
   await writeFile(new URL('demo.gif', docs), gif.bytes());
 
@@ -65,13 +80,15 @@ try {
   // The report linked from the README, exported the way anyone would.
   const reviewer = await browser.newPage({ colorScheme: 'light' });
   await reviewer.goto(page.url().split('#')[0]);
-  await reviewer.getByText('64 rows added').waitFor();
+  await reviewer.getByText('4 different changes in 6 files').waitFor();
   await reviewer.getByRole('button', { name: 'Export' }).click();
   const download = reviewer.waitForEvent('download');
   await reviewer.getByRole('button', { name: 'HTML report of every screenshot' }).click();
   await (await download).saveAs(file('report.html'));
   await reviewer.close();
 
+  await page.getByRole('button', { name: 'ferry-timetable.png' }).click();
+  await page.getByText('48 rows removed').waitFor();
   await page.keyboard.press('n');
   await page.setViewportSize({ width: 1200, height: 630 });
   await settle();
@@ -88,7 +105,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await settle();
   await page.screenshot({ path: file('phone.png') });
-  console.log('Recorded docs/demo.gif, aligned-light.png, aligned-dark.png, phone.png, social.png and report.html');
+  console.log('Recorded docs/demo.gif, same-change.png, aligned-light.png, aligned-dark.png, phone.png, social.png and report.html');
 } finally {
   await browser.close();
   server.close();

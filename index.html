@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>FrameLedger: a text diff for screenshots</title>
-<meta name="description" content="Compare two screenshots and get a list of what was added, removed, moved or recolored. Runs in your browser, no upload.">
+<meta name="description" content="See what was added, removed, moved or recolored in your screenshots, and decide once for all with the same change. Runs in your browser, no upload.">
 <meta property="og:type" content="website">
 <meta property="og:title" content="FrameLedger: a text diff for screenshots">
 <meta property="og:description" content="See what was added, removed, moved or recolored between two screenshots, instead of a page painted red.">
@@ -85,12 +85,13 @@
     </div>
     <div class="verdict">
       <p id="decision" aria-live="polite"></p>
+      <label id="alikeControl" hidden><input type="checkbox" id="alike" aria-keyshortcuts="g"> <span id="alikeText"></span></label>
       <button type="button" id="undo" hidden>Undo decision</button>
       <button type="button" id="next" class="solid" hidden>Next screenshot</button>
       <button type="button" id="reject" aria-keyshortcuts="r">Reject</button>
       <button type="button" id="accept" class="solid" aria-keyshortcuts="a">Accept</button>
     </div>
-    <p class="keys"><span><kbd>J</kbd> <kbd>K</kbd> screenshots</span> <span><kbd>N</kbd> <kbd>P</kbd> differences</span> <span><kbd>A</kbd> accept</span> <span><kbd>R</kbd> reject</span> <span><kbd>I</kbd> ignore</span> <span><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> views</span></p>
+    <p class="keys"><span><kbd>J</kbd> <kbd>K</kbd> screenshots</span> <span><kbd>N</kbd> <kbd>P</kbd> differences</span> <span><kbd>A</kbd> accept</span> <span><kbd>R</kbd> reject</span> <span><kbd>G</kbd> all alike</span> <span><kbd>I</kbd> ignore</span> <span><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> views</span></p>
   </section>
 </main>
 

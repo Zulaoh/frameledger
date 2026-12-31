@@ -1,5 +1,5 @@
 // What the studio and the standalone report share: the two lists, the stage and the keys that move around them.
-import { STATUS, describeEntry } from './compare.mjs';
+import { STATUS, describeEntry, gather } from './compare.mjs';
 import { calm, cropPair, views } from './stage.mjs';
 
 export const $ = id => document.getElementById(id);
@@ -24,23 +24,60 @@ const make = (tag, props = {}, ...children) => { const element = Object.assign(d
 
 /* Screenshots */
 
+/** The screenshots with exactly the same change as this one, itself included. */
+export const alikes = frame => (frame.alike ? state.frames.filter(f => f.alike === frame.alike) : [frame]);
+
+/** Put screenshots with the same change next to each other, without losing the one on screen. */
+export function gatherFrames() {
+  const open = state.frames[state.index];
+  const old = new Map([...$('frames').querySelectorAll('[data-name]')].map(row => [row.dataset.name, row.getBoundingClientRect().top]));
+  state.frames = gather(state.frames);
+  state.index = state.frames.indexOf(open);
+  renderFrames();
+  if (calm.matches) return;
+  for (const row of $('frames').querySelectorAll('[data-name]')) {
+    const moved = old.get(row.dataset.name) - row.getBoundingClientRect().top;
+    if (moved) row.animate([{ translate: `0 ${moved}px` }, { translate: '0 0' }], { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)' });
+  }
+}
+
 export function renderFrames() {
   const { frames, index } = state;
   const decided = frames.filter(f => f.verdict).length;
   const deciding = $('progress'); // A report has decisions only when it was exported with them.
   $('frameCount').textContent = deciding || decided ? `${decided} of ${frames.length} decided` : frames.length;
   deciding?.replaceChildren(...frames.map(f => make('i', { className: f.verdict ?? '' })));
-  $('frames').replaceChildren(...frames.map((frame, i) => {
+  const rows = [];
+  frames.forEach((frame, i) => {
+    const group = alikes(frame);
+    if (group.length > 1 && group[0] === frame) rows.push(groupRow(group, i));
+    if (group.length > 1 && !group.includes(frames[index])) return; // Closed until one of its screenshots is open.
     const button = make('button', { type: 'button' },
       make('span', { className: 'name', textContent: frame.name, title: frame.name }),
       make('span', { className: `mark ${frame.verdict ?? ''}`, textContent: frame.verdict ?? frame.status ?? '' }));
     if (i === index) button.setAttribute('aria-current', 'true');
     button.onclick = () => hooks.show(i);
-    return make('li', {}, button);
-  }));
-  const row = $('frames').children[index];
+    const row = make('li', { className: group.length > 1 ? 'member' : '' }, button);
+    row.dataset.name = frame.name;
+    rows.push(row);
+  });
+  $('frames').replaceChildren(...rows);
+  const row = $('frames').querySelector('[aria-current]').parentElement;
   $('frames').scrollTop = row.offsetTop - $('frames').offsetTop - $('frames').clientHeight / 2;
   if (state.linkable) history.replaceState(null, '', `#${encodeURIComponent(frames[index].name)}`);
+}
+
+/** One line for all screenshots with the same change. */
+function groupRow(group, first) {
+  const open = group.includes(state.frames[state.index]);
+  const decided = group.filter(f => f.verdict);
+  const same = decided.length === group.length && group.every(f => f.verdict === group[0].verdict);
+  const button = make('button', { type: 'button' },
+    make('span', { className: 'name', textContent: `Same change in ${group.length} screenshots` }),
+    make('span', { className: `mark ${same ? group[0].verdict : ''}`, textContent: same ? group[0].verdict : decided.length ? `${decided.length} decided` : '' }));
+  button.setAttribute('aria-expanded', String(open));
+  button.onclick = () => { if (!open) hooks.show(first); };
+  return make('li', { className: 'group' }, button);
 }
 
 /** The screenshot named in the address, or the first one. */

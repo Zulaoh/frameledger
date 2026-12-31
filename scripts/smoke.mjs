@@ -13,6 +13,7 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const channel = process.env.FRAMELEDGER_CHANNEL;
 const cli = join(root, 'cli.mjs');
 const fixture = await mkdtemp(join(root, '.smoke-')); // Inside the repo so it resolves @playwright/test.
+const many = await mkdtemp(join(root, '.smoke-')); // Playwright runs every spec below a project, so this one lives beside it.
 const server = createApp();
 await new Promise(done => server.listen(0, '127.0.0.1', done));
 const url = `http://127.0.0.1:${server.address().port}`;
@@ -20,7 +21,7 @@ const browser = await chromium.launch({ channel });
 const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
 context.setDefaultTimeout(10_000);
 const node = (args, cwd = root) => new Promise(done => execFile(process.execPath, args, { cwd }, (error, stdout, stderr) => done({ status: error ? error.code : 0, output: stdout + stderr })));
-let review;
+const reviews = [];
 
 /** WCAG A and AA rules that a machine can check, in both themes. */
 async function accessible(page) {
@@ -61,9 +62,28 @@ async function studio(context) {
   await page.getByText('88 rows added').waitFor();
   await page.keyboard.press('r');
   await page.keyboard.press('Enter');
-  await page.getByText('64 rows added').waitFor();
+  // Three pages of the shop got the same notice. The checkout got it too, but its button also changed, so it stays apart.
+  await page.getByText('4 different changes in 6 files').waitFor();
+  await page.getByRole('button', { name: 'Same change in 3 screenshots', expanded: true }).waitFor();
+  await page.getByRole('checkbox', { name: 'All 3 with this change' }).waitFor();
+  await page.keyboard.press('g');
+  await page.getByRole('button', { name: 'Accept all 3' }).waitFor();
   await page.keyboard.press('a');
-  await page.getByText('All 3 decided: 2 accepted, 1 rejected.').waitFor();
+  await page.getByText('Change accepted in 3 screenshots.').waitFor();
+  await page.getByRole('checkbox', { name: 'Undo in all 3 with this change' }).check();
+  await page.getByRole('button', { name: 'Undo decision' }).click();
+  await page.getByText('2 of 6 decided').waitFor();
+  await page.keyboard.press('j');
+  await page.getByRole('button', { name: 'Reject', exact: true }).click(); // A decision of its own is kept when the others are accepted.
+  await page.getByText('3 of 6 decided').waitFor();
+  await page.keyboard.press('k');
+  await page.getByRole('checkbox', { name: 'All 2 with this change' }).check();
+  await page.getByRole('button', { name: 'Accept all 2' }).click();
+  await page.keyboard.press('Enter');
+  await page.getByText('#2456c7 became #0b6e4f').waitFor();
+  assert.equal(await page.getByRole('checkbox', { name: /with this change/ }).count(), 0);
+  await page.keyboard.press('a');
+  await page.getByText('All 6 decided: 4 accepted, 2 rejected.').waitFor();
   await page.goto(`${url}/#usage.png`);
   await page.reload();
   await page.getByText('88 rows added').waitFor();
@@ -157,7 +177,12 @@ async function report(context, path) {
   await writeFile(file, await readFile(path)); // Downloads have no extension.
   await page.goto(pathToFileURL(file).href);
   await page.getByText('64 rows added').waitFor();
-  assert.equal(await page.locator('#frames button').count(), 3);
+  assert.equal(await page.locator('#frames button').count(), 4, 'three screenshots and one closed group');
+  await page.getByRole('button', { name: 'Same change in 3 screenshots' }).click();
+  assert.equal(await page.locator('#frames button').count(), 7);
+  await page.keyboard.press('k');
+  await page.keyboard.press('k');
+  await page.keyboard.press('k');
   assert.equal(await page.locator('.aligned canvas').count(), 2);
   await page.keyboard.press('n');
   await page.getByText('1 of 3', { exact: true }).waitFor();
@@ -172,6 +197,43 @@ async function report(context, path) {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360);
   assert.deepEqual(problems, []);
   await page.close();
+}
+
+async function openReview(cwd) {
+  const review = spawn(process.execPath, [cli, 'review'], { cwd });
+  reviews.push(review);
+  const address = await new Promise((done, fail) => {
+    review.stdout.on('data', chunk => { const match = String(chunk).match(/http:\S+/); if (match) done(match[0]); });
+    review.on('exit', () => fail(new Error('review exited early')));
+  });
+  const page = await context.newPage();
+  await page.goto(address);
+  return page;
+}
+
+/** One notice on four pages with WebP baselines. One page changed in another way too, so accepting the notice must leave it failing. */
+async function manyPages() {
+  const folder = many;
+  const body = (name, notice, button) => `data:text/html,${encodeURIComponent(`<body style="margin:0;font:16px sans-serif"><h1>Shop</h1>${notice}<h2>${name}</h2><p>About ${name}</p><button style="background:${button}">Buy</button>`)}`;
+  const write = (notice, button) => writeFile(join(folder, 'many.spec.js'), `import { test, expect } from '@playwright/test';
+for (const [name, url] of ${JSON.stringify(['Bikes', 'Helmets', 'Lights', 'Locks'].map(name => [name, body(name, notice, name === 'Lights' ? button : 'white')]))})
+  test(name, async ({ page }) => { await page.goto(url); await expect(page).toHaveScreenshot(\`\${name}.webp\`, { fullPage: true }); });`);
+  const runTests = () => node([join(root, 'node_modules/@playwright/test/cli.js'), 'test'], folder);
+  await writeFile(join(folder, 'package.json'), '{"type":"module"}');
+  await writeFile(join(folder, 'playwright.config.js'), `export default { reporter: 'line', use: { channel: ${JSON.stringify(channel)}, viewport: { width: 600, height: 300 } } };`);
+  await write('', 'white');
+  await runTests();
+  await write('<p style="background:gold;padding:20px">Shipping is delayed</p>', 'tomato');
+  assert.match((await runTests()).output, /4 failed/);
+  const page = await openReview(folder);
+  await page.getByText('2 different changes in 4 files').waitFor();
+  await page.getByRole('checkbox', { name: 'All 3 with this change' }).check();
+  await page.getByRole('button', { name: 'Accept all 3 and update baselines' }).click();
+  await page.getByText('3 baseline files updated.').waitFor();
+  const { output } = await runTests();
+  assert.match(output, /1 failed/);
+  assert.match(output, /3 passed/);
+  assert.match(output, /Lights/);
 }
 
 async function playwrightProject() {
@@ -189,13 +251,7 @@ test('orders', async ({ page }) => { await page.goto(${JSON.stringify(html(extra
   await writeSpec('<p style="background:gold;padding:20px">Shipping is delayed</p>');
   assert.notEqual((await runTests()).status, 0, 'the changed page fails');
 
-  review = spawn(process.execPath, [cli, 'review'], { cwd: fixture });
-  const address = await new Promise((done, fail) => {
-    review.stdout.on('data', chunk => { const match = String(chunk).match(/http:\S+/); if (match) done(match[0]); });
-    review.on('exit', () => fail(new Error('review exited early')));
-  });
-  const page = await context.newPage();
-  await page.goto(address);
+  const page = await openReview(fixture);
   await page.getByText(/rows added/).waitFor();
   await page.getByRole('button', { name: 'Accept and update baseline' }).click();
   await page.getByText('Baseline file updated.').waitFor();
@@ -225,16 +281,16 @@ async function urlCommands() {
 }
 
 try {
-  await Promise.all([studio(context), playwrightProject(), urlCommands()]);
+  await Promise.all([studio(context), playwrightProject(), manyPages(), urlCommands()]);
   await studioIn(firefox);
   await studioIn(webkit);
-  console.log('Studio in three browsers, accessibility, Playwright review with accept and undo, and URL commands passed.');
+  console.log('Studio in three browsers, accessibility, Playwright review with accept and undo, one decision for the same change in WebP baselines, and URL commands passed.');
 } catch (error) {
   console.error(error); // Before the cleanup, which can fail while a sibling check still runs.
   process.exitCode = 1;
 } finally {
-  review?.kill();
+  for (const review of reviews) review.kill();
   await browser.close();
   server.close();
-  await rm(fixture, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  for (const folder of [fixture, many]) await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }

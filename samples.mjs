@@ -18,11 +18,13 @@ function sheet(width, height, background) {
   return { canvas, box, text };
 }
 
-function checkout(after) {
+const ink = '#22252b';
+const soft = '#6a7079';
+
+/** The shop's header, with the notice that was added to every page. Content starts at `top`. */
+function shop(height, after) {
   const push = after ? 64 : 0;
-  const { canvas, box, text } = sheet(880, 640 + push, '#ffffff');
-  const ink = '#22252b';
-  const soft = '#6a7079';
+  const { canvas, box, text } = sheet(880, height + push, '#ffffff');
   box(0, 0, 880, 60, '#22252b');
   text('Cassette & Co.', 40, 19, 18, '#ffffff', 700);
   text('Basket   Delivery   Payment', 840, 21, 14, '#c9ced6', 400, 'right');
@@ -30,7 +32,11 @@ function checkout(after) {
     box(40, 80, 800, 48, '#fdf1d3', 6);
     text('Orders placed after Friday 16:00 ship on Monday.', 60, 95, 14, '#5c4508', 600);
   }
-  const top = 88 + push;
+  return { canvas, box, text, top: 88 + push };
+}
+
+function checkout(after) {
+  const { canvas, box, text, top } = shop(640, after);
   text('Payment', 40, top, 30, ink, 700);
   text('Card details', 40, top + 62, 16, ink, 600);
   [['Card number', 0, 440], ['Expiry date', 80, 210], ['Security code', 80, 210]].forEach(([label, y, w], i) => {
@@ -54,6 +60,53 @@ function checkout(after) {
   text('Free', 816, top + 214, 14, ink, 600, 'right');
   text('Total', 564, top + 266, 18, ink, 700);
   text('£212.50', 816, top + 266, 18, ink, 700, 'right');
+  return canvas;
+}
+
+function basket(after) {
+  const { canvas, box, text, top } = shop(470, after);
+  text('Basket', 40, top, 30, ink, 700);
+  [['11-speed cassette, 11-34T', '1', '£64.00'], ['Chain, 116 links', '1', '£28.50'], ['Hydraulic brake set', '1', '£120.00']].forEach(([item, count, price], i) => {
+    const y = top + 70 + i * 68;
+    box(40, y, 800, 1, '#d9dce1');
+    box(40, y + 14, 40, 40, '#f3f4f6', 6);
+    text(item, 100, y + 25, 15, ink, 600);
+    text(`Quantity ${count}`, 520, y + 25, 14, soft);
+    text(price, 840, y + 25, 15, ink, 600, 'right');
+  });
+  box(40, top + 274, 800, 1, '#d9dce1');
+  text('Total £212.50', 840, top + 296, 18, ink, 700, 'right');
+  return canvas;
+}
+
+function delivery(after) {
+  const { canvas, box, text, top } = shop(520, after);
+  text('Delivery', 40, top, 30, ink, 700);
+  [['Standard', 'Two to three working days', 'Free'], ['Next day', 'Order before 14:00', '£6.90'], ['Collect in Bristol', 'Ready in two hours', 'Free']].forEach(([name, detail, price], i) => {
+    const y = top + 62 + i * 84;
+    box(40, y, 800, 70, i ? '#d9dce1' : '#2456c7', 8);
+    box(42, y + 2, 796, 66, '#ffffff', 6);
+    box(62, y + 26, 18, 18, i ? '#aeb4bd' : '#2456c7', 9);
+    box(66, y + 30, 10, 10, '#ffffff', 5);
+    text(name, 100, y + 16, 15, ink, 600);
+    text(detail, 100, y + 39, 13, soft);
+    text(price, 816, y + 26, 15, ink, 600, 'right');
+  });
+  box(40, top + 336, 240, 48, '#2456c7', 6);
+  text('Continue to payment', 160, top + 351, 15, '#ffffff', 600, 'center');
+  return canvas;
+}
+
+function orders(after) {
+  const { canvas, box, text, top } = shop(420, after);
+  text('Your orders', 40, top, 30, ink, 700);
+  [['Order 4187', '12 February', 'Delivered'], ['Order 4102', '28 January', 'Delivered'], ['Order 3990', '9 January', 'Returned'], ['Order 3921', '18 December', 'Delivered']].forEach(([name, date, status], i) => {
+    const y = top + 66 + i * 54;
+    box(40, y, 800, 1, '#d9dce1');
+    text(name, 40, y + 18, 15, ink, 600);
+    text(date, 300, y + 18, 14, soft);
+    text(status, 840, y + 18, 14, status === 'Returned' ? '#8a3b12' : ink, 400, 'right');
+  });
   return canvas;
 }
 
@@ -107,5 +160,6 @@ function usage(after) {
   return canvas;
 }
 
-export const samples = [['checkout.png', checkout], ['ferry-timetable.png', timetable], ['usage.png', usage]]
+export const samples = [['checkout.png', checkout], ['ferry-timetable.png', timetable], ['usage.png', usage],
+  ['basket.png', basket], ['delivery.png', delivery], ['orders.png', orders]]
   .map(([name, draw]) => ({ name, load: async () => [draw(false), draw(true)] }));

@@ -1,8 +1,8 @@
-import { compareImages } from './compare.mjs';
+import { changeKey, compareImages } from './compare.mjs';
 
 onmessage = ({ data: { id, a, b, tolerance, ignore } }) => {
   try {
     const result = compareImages(a, b, tolerance, ignore);
-    postMessage({ id, result }, [result.mask.buffer, result.flatMask.buffer]);
+    postMessage({ id, result, alike: changeKey(a, b, result) }, [result.mask.buffer, result.flatMask.buffer]);
   } catch (error) { postMessage({ id, error: error.message }); }
 };

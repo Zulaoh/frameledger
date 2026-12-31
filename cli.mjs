@@ -2,7 +2,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { basename, relative } from 'node:path';
 import { parseArgs } from 'node:util';
-import { STATUS, describeEntry, summarize } from './compare.mjs';
+import { STATUS, countChanges, describeEntry, summarize } from './compare.mjs';
 import { CONFIG, allRegions, loadConfig } from './config.mjs';
 import { diffBuffers, reportFrames, reportOne } from './diff-files.mjs';
 import { pairFolders, pairPlaywright } from './review.mjs';
@@ -84,12 +84,13 @@ const commands = {
     const out = options.out ?? 'frameledger-report.html';
     const compared = await reportFrames(out, `${frames.length} screenshot${frames.length === 1 ? '' : 's'}`, frames, tolerance, allRegions(config));
     for (const { name, result } of compared) console.log(`${name}: ${result.status ? STATUS[result.status].toLowerCase() : result.identical ? 'no differences' : summarize(result)}`);
+    if (countChanges(compared) < compared.length) console.log(`\n${compared.length} screenshots, ${countChanges(compared)} different changes.`);
     console.log(`\nReport: ${out}`);
   },
   async diff(args, options, tolerance) {
-    if (args.length !== 2) throw new UsageError('diff needs two PNG files.');
+    if (args.length !== 2) throw new UsageError('diff needs two PNG or WebP files.');
     const [before, after] = await Promise.all(args.map(path => readFile(path)));
-    const result = diffBuffers(before, after, tolerance, await ignoredAreas(args[0], options));
+    const { result } = await diffBuffers(before, after, tolerance, await ignoredAreas(args[0], options));
     if (options.json) {
       const { flatMask, mask, runs, ...summary } = result;
       console.log(JSON.stringify(summary, null, 2));
@@ -107,7 +108,7 @@ const commands = {
     const [url, baseline, report] = args;
     const before = await readFile(baseline);
     const after = await screenshot(url);
-    const result = diffBuffers(before, after, tolerance, await ignoredAreas(baseline, options));
+    const { result } = await diffBuffers(before, after, tolerance, await ignoredAreas(baseline, options));
     printLedger(url, result);
     await reportOne(report, url, before, after, result);
     console.log('Report:', report);

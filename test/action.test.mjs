@@ -43,6 +43,14 @@ test('long lists stay below the size GitHub accepts', () => {
   assert.match(text, /\d+ more screenshots are in the report\.$/);
 });
 
+test('screenshots with the same change share one section', () => {
+  const alike = name => ({ ...changed(name), alike: 'k' });
+  const text = buildComment([alike('a.png'), alike('b@x.png'), changed('c.png')]);
+  assert.match(text, /3 failed screenshots, 2 different changes/);
+  assert.match(text, /same change in 1 more: <code>b&#64;x\.png<\/code>/);
+  assert.equal(text.match(/<details/g).length, 2);
+});
+
 test('one comment is created, then updated, and never made for a passing run', async t => {
   const empty = await github(t);
   assert.equal(await publish(empty.api, false), 'skipped');
